@@ -1,22 +1,29 @@
 import { useRouter } from 'expo-router';
+import React from 'react';
+
 import {
-    ActivityIndicator,
-    Alert,
-    Image,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  Alert,
+  Image,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from 'react-native';
 
-import { useCart } from '@/context/CartContext';
-import { useWishlist } from '@/context/WishlistContext';
-import React from 'react';
 import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { useCart } from '@/context/CartContext';
+import { useAppTheme } from '@/context/ThemeContext';
+import { useWishlist } from '@/context/WishlistContext';
 
 export default function WishlistScreen() {
   const router = useRouter();
+
+  const { theme } = useAppTheme();
+  const colors = theme.colors;
+  const styles = createStyles(colors);
 
   const {
     wishlist,
@@ -86,7 +93,7 @@ export default function WishlistScreen() {
 
       {loading ? (
         <View style={styles.empty}>
-          <ActivityIndicator size="large" color="#E91E63" />
+          <ActivityIndicator size="large" color={colors.primary} />
           <Text style={styles.emptyText}>Loading wishlist...</Text>
         </View>
       ) : wishlist.length === 0 ? (
@@ -158,111 +165,139 @@ export default function WishlistScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#FFFFFF',
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 18,
-  },
-  back: {
-    color: '#E91E63',
-    fontWeight: 'bold',
-  },
-  title: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: '#222222',
-  },
-  count: {
-    color: '#888888',
-    paddingHorizontal: 18,
-    marginBottom: 15,
-  },
-  empty: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 30,
-  },
-  emptyIcon: {
-    fontSize: 75,
-    color: '#E91E63',
-  },
-  emptyTitle: {
-    fontSize: 21,
-    fontWeight: '900',
-    marginTop: 15,
-  },
-  emptyText: {
-    textAlign: 'center',
-    color: '#888888',
-    marginTop: 10,
-    lineHeight: 22,
-  },
-  shopButton: {
-    backgroundColor: '#E91E63',
-    padding: 15,
-    borderRadius: 6,
-    marginTop: 25,
-  },
-  shopButtonText: {
-    color: '#FFFFFF',
-    fontWeight: '900',
-  },
-  card: {
-    flexDirection: 'row',
-    marginHorizontal: 16,
-    marginBottom: 18,
-    padding: 10,
-    backgroundColor: '#FFF8FA',
-    borderRadius: 10,
-  },
-  image: {
-    width: 115,
-    height: 145,
-    borderRadius: 7,
-  },
-  info: {
-    flex: 1,
-    paddingLeft: 13,
-    justifyContent: 'center',
-  },
-  brand: {
-    fontSize: 15,
-    fontWeight: '900',
-    color: '#222222',
-  },
-  name: {
-    fontSize: 12,
-    color: '#777777',
-    marginTop: 5,
-  },
-  price: {
-    fontSize: 15,
-    fontWeight: '900',
-    marginTop: 8,
-  },
-  addButton: {
-    backgroundColor: '#E91E63',
-    padding: 10,
-    alignItems: 'center',
-    borderRadius: 5,
-    marginTop: 12,
-  },
-  addButtonText: {
-    color: '#FFFFFF',
-    fontWeight: '900',
-    fontSize: 11,
-  },
-  remove: {
-    color: '#E91E63',
-    fontWeight: 'bold',
-    fontSize: 11,
-    marginTop: 10,
-  },
-});
+function createStyles(colors: any) {
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+
+    header: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      padding: 18,
+      backgroundColor: colors.card,
+    },
+
+    back: {
+      color: colors.primary,
+      fontWeight: 'bold',
+    },
+
+    title: {
+      fontSize: 18,
+      fontWeight: '900',
+      color: colors.text,
+    },
+
+    count: {
+      color: colors.secondaryText,
+      paddingHorizontal: 18,
+      marginBottom: 15,
+      marginTop: 5,
+    },
+
+    empty: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      paddingHorizontal: 30,
+    },
+
+    emptyIcon: {
+      fontSize: 75,
+      color: colors.primary,
+    },
+
+    emptyTitle: {
+      fontSize: 21,
+      fontWeight: '900',
+      color: colors.text,
+      marginTop: 15,
+    },
+
+    emptyText: {
+      textAlign: 'center',
+      color: colors.secondaryText,
+      marginTop: 10,
+      lineHeight: 22,
+    },
+
+    shopButton: {
+      backgroundColor: colors.primary,
+      padding: 15,
+      borderRadius: 6,
+      marginTop: 25,
+    },
+
+    shopButtonText: {
+      color: '#FFFFFF',
+      fontWeight: '900',
+    },
+
+    card: {
+      flexDirection: 'row',
+      marginHorizontal: 16,
+      marginBottom: 18,
+      padding: 10,
+      backgroundColor: colors.card,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+
+    image: {
+      width: 115,
+      height: 145,
+      borderRadius: 7,
+      backgroundColor: colors.backgroundElement,
+    },
+
+    info: {
+      flex: 1,
+      paddingLeft: 13,
+      justifyContent: 'center',
+    },
+
+    brand: {
+      fontSize: 15,
+      fontWeight: '900',
+      color: colors.text,
+    },
+
+    name: {
+      fontSize: 12,
+      color: colors.secondaryText,
+      marginTop: 5,
+    },
+
+    price: {
+      fontSize: 15,
+      fontWeight: '900',
+      color: colors.text,
+      marginTop: 8,
+    },
+
+    addButton: {
+      backgroundColor: colors.primary,
+      padding: 10,
+      alignItems: 'center',
+      borderRadius: 5,
+      marginTop: 12,
+    },
+
+    addButtonText: {
+      color: '#FFFFFF',
+      fontWeight: '900',
+      fontSize: 11,
+    },
+
+    remove: {
+      color: colors.primary,
+      fontWeight: 'bold',
+      fontSize: 11,
+      marginTop: 10,
+    },
+  });
+}

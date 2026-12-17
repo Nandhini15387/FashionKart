@@ -1,22 +1,48 @@
 import { useEffect, useState } from 'react';
 
 import {
-    ActivityIndicator,
-    Alert,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  Alert,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from 'react-native';
 
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { useAppTheme } from '@/context/ThemeContext';
 import { API_URL, getToken } from '../services/api';
+
+const BRAND_COLOR = '#E91E63';
+
+const parseResponse = async (response: Response) => {
+  const responseText = await response.text();
+
+  let data: any;
+
+  try {
+    data = JSON.parse(responseText);
+  } catch {
+    throw new Error(
+      `Invalid server response. Check API endpoint. Response: ${responseText.slice(0, 150)}`
+    );
+  }
+
+  if (!response.ok) {
+    throw new Error(data.message || 'Something went wrong.');
+  }
+
+  return data;
+};
 
 export default function AdminOrdersScreen() {
   const router = useRouter();
+  const { theme } = useAppTheme();
+
+  const styles = createStyles(theme.colors);
 
   const [orders, setOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -31,17 +57,13 @@ export default function AdminOrdersScreen() {
         return;
       }
 
-      const response = await fetch(`${API_URL}/admin/orders`, {
+      const response = await fetch(`${API_URL}/api/admin/orders`, {
         headers: {
           Authorization: `Bearer ${token}`,
         },
       });
 
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.message || 'Unable to fetch orders.');
-      }
+      const data = await parseResponse(response);
 
       setOrders(data.orders || []);
     } catch (error: any) {
@@ -60,8 +82,13 @@ export default function AdminOrdersScreen() {
 
       const token = await getToken();
 
+      if (!token) {
+        router.replace('/login');
+        return;
+      }
+
       const response = await fetch(
-        `${API_URL}/admin/orders/status/${orderId}`,
+        `${API_URL}/api/admin/orders/status/${orderId}`,
         {
           method: 'PUT',
           headers: {
@@ -74,11 +101,7 @@ export default function AdminOrdersScreen() {
         }
       );
 
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.message || 'Unable to update order.');
-      }
+      await parseResponse(response);
 
       setOrders((previousOrders) =>
         previousOrders.map((order) =>
@@ -92,6 +115,62 @@ export default function AdminOrdersScreen() {
     } catch (error: any) {
       Alert.alert(
         'Update Failed',
+        error.message || 'Something went wrong.'
+      );
+    } finally {
+      setUpdating('');
+    }
+  };
+
+  const updatePaymentStatus = async (
+    orderId: string,
+    paymentStatus: string
+  ) => {
+    try {
+      setUpdating(orderId);
+
+      const token = await getToken();
+
+      if (!token) {
+        router.replace('/login');
+        return;
+      }
+
+      const response = await fetch(
+        `${API_URL}/api/admin/orders/payment/${orderId}`,
+        {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            paymentStatus,
+          }),
+        }
+      );
+
+      const data = await parseResponse(response);
+
+      setOrders((previousOrders) =>
+        previousOrders.map((order) =>
+          order._id === orderId
+            ? {
+                ...order,
+                paymentStatus:
+                  data.order?.paymentStatus || paymentStatus,
+              }
+            : order
+        )
+      );
+
+      Alert.alert(
+        'Payment Updated',
+        `Payment status changed to ${paymentStatus}. A notification has been requested for the customer.`
+      );
+    } catch (error: any) {
+      Alert.alert(
+        'Payment Update Failed',
         error.message || 'Something went wrong.'
       );
     } finally {
@@ -119,6 +198,23 @@ export default function AdminOrdersScreen() {
     );
   };
 
+  const confirmPaymentChange = (orderId: string) => {
+    Alert.alert(
+      'Confirm Payment',
+      'Have you actually received the COD payment? Only mark this order as Paid after receiving the money.',
+      [
+        {
+          text: 'Cancel',
+          style: 'cancel',
+        },
+        {
+          text: 'Confirm Payment',
+          onPress: () => updatePaymentStatus(orderId, 'Paid'),
+        },
+      ]
+    );
+  };
+
   useEffect(() => {
     fetchOrders();
   }, []);
@@ -134,14 +230,14 @@ export default function AdminOrdersScreen() {
       case 'Confirmed':
         return '#FF9800';
       default:
-        return '#E91E63';
+        return BRAND_COLOR;
     }
   };
 
   if (loading) {
     return (
       <SafeAreaView style={styles.center}>
-        <ActivityIndicator size="large" color="#E91E63" />
+        <ActivityIndicator size="large" color={BRAND_COLOR} />
         <Text style={styles.loadingText}>
           Loading Customer Orders...
         </Text>
@@ -168,6 +264,7 @@ export default function AdminOrdersScreen() {
           <Text style={styles.summaryTitle}>
             Total Customer Orders
           </Text>
+
           <Text style={styles.summaryNumber}>
             {orders.length}
           </Text>
@@ -176,6 +273,7 @@ export default function AdminOrdersScreen() {
         {orders.length === 0 ? (
           <View style={styles.emptyContainer}>
             <Text style={styles.emptyIcon}>📦</Text>
+
             <Text style={styles.emptyTitle}>
               No Customer Orders
             </Text>
@@ -266,6 +364,24 @@ export default function AdminOrdersScreen() {
                 Total: ₹{order.totalAmount}
               </Text>
 
+              {order.paymentStatus === 'Pending' &&
+                order.orderStatus !== 'Cancelled' && (
+                  <TouchableOpacity
+                    style={[
+                      styles.statusButton,
+                      styles.paymentButton,
+                    ]}
+                    disabled={updating === order._id}
+                    onPress={() =>
+                      confirmPaymentChange(order._id)
+                    }
+                  >
+                    <Text style={styles.buttonText}>
+                      MARK PAYMENT AS PAID
+                    </Text>
+                  </TouchableOpacity>
+                )}
+
               <View style={styles.divider} />
 
               <Text style={styles.sectionTitle}>
@@ -333,15 +449,15 @@ export default function AdminOrdersScreen() {
                         </Text>
                       </TouchableOpacity>
                     )}
-
-                    {updating === order._id && (
-                      <ActivityIndicator
-                        color="#E91E63"
-                        style={{ marginTop: 10 }}
-                      />
-                    )}
                   </View>
                 )}
+
+              {updating === order._id && (
+                <ActivityIndicator
+                  color={BRAND_COLOR}
+                  style={{ marginTop: 10 }}
+                />
+              )}
             </View>
           ))
         )}
@@ -350,146 +466,158 @@ export default function AdminOrdersScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F5F5F5',
-  },
-  center: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  loadingText: {
-    marginTop: 12,
-    color: '#555',
-  },
-  header: {
-    height: 58,
-    backgroundColor: '#FFFFFF',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 18,
-  },
-  backButton: {
-    fontSize: 35,
-    color: '#222',
-  },
-  heading: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: '#222',
-  },
-  refresh: {
-    fontSize: 28,
-    color: '#E91E63',
-  },
-  content: {
-    padding: 15,
-  },
-  summaryCard: {
-    backgroundColor: '#FFFFFF',
-    padding: 20,
-    borderRadius: 10,
-    marginBottom: 15,
-  },
-  summaryTitle: {
-    color: '#666',
-    fontSize: 14,
-  },
-  summaryNumber: {
-    fontSize: 32,
-    fontWeight: '900',
-    color: '#E91E63',
-    marginTop: 8,
-  },
-  emptyContainer: {
-    alignItems: 'center',
-    paddingVertical: 80,
-  },
-  emptyIcon: {
-    fontSize: 60,
-  },
-  emptyTitle: {
-    fontSize: 19,
-    fontWeight: '900',
-    marginTop: 15,
-  },
-  orderCard: {
-    backgroundColor: '#FFFFFF',
-    padding: 16,
-    borderRadius: 10,
-    marginBottom: 15,
-    borderWidth: 1,
-    borderColor: '#EEEEEE',
-  },
-  orderHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  orderTitle: {
-    fontSize: 17,
-    fontWeight: '900',
-    color: '#222',
-  },
-  status: {
-    fontWeight: '900',
-    fontSize: 13,
-  },
-  orderId: {
-    fontSize: 10,
-    color: '#777',
-    marginTop: 10,
-  },
-  divider: {
-    height: 1,
-    backgroundColor: '#EEEEEE',
-    marginVertical: 13,
-  },
-  sectionTitle: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: '#222',
-    marginBottom: 10,
-  },
-  info: {
-    fontSize: 12,
-    color: '#666',
-    marginBottom: 6,
-  },
-  productRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-  },
-  productName: {
-    fontWeight: '900',
-    color: '#222',
-  },
-  price: {
-    fontWeight: '900',
-    color: '#222',
-  },
-  total: {
-    fontSize: 19,
-    fontWeight: '900',
-    color: '#E91E63',
-    marginTop: 12,
-  },
-  statusSection: {
-    marginTop: 18,
-  },
-  statusButton: {
-    backgroundColor: '#E91E63',
-    padding: 14,
-    borderRadius: 6,
-    alignItems: 'center',
-    marginTop: 8,
-  },
-  buttonText: {
-    color: '#FFFFFF',
-    fontWeight: '900',
-  },
-});
+const createStyles = (colors: {
+  background: string;
+  backgroundElement: string;
+  card: string;
+  text: string;
+  secondaryText: string;
+}) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    center: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      backgroundColor: colors.background,
+    },
+    loadingText: {
+      marginTop: 12,
+      color: colors.secondaryText,
+    },
+    header: {
+      height: 58,
+      backgroundColor: colors.card,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 18,
+    },
+    backButton: {
+      fontSize: 35,
+      color: colors.text,
+    },
+    heading: {
+      fontSize: 18,
+      fontWeight: '900',
+      color: colors.text,
+    },
+    refresh: {
+      fontSize: 28,
+      color: BRAND_COLOR,
+    },
+    content: {
+      padding: 15,
+    },
+    summaryCard: {
+      backgroundColor: colors.card,
+      padding: 20,
+      borderRadius: 10,
+      marginBottom: 15,
+    },
+    summaryTitle: {
+      color: colors.secondaryText,
+      fontSize: 14,
+    },
+    summaryNumber: {
+      fontSize: 32,
+      fontWeight: '900',
+      color: BRAND_COLOR,
+      marginTop: 8,
+    },
+    emptyContainer: {
+      alignItems: 'center',
+      paddingVertical: 80,
+    },
+    emptyIcon: {
+      fontSize: 60,
+    },
+    emptyTitle: {
+      fontSize: 19,
+      fontWeight: '900',
+      marginTop: 15,
+      color: colors.text,
+    },
+    orderCard: {
+      backgroundColor: colors.card,
+      padding: 16,
+      borderRadius: 10,
+      marginBottom: 15,
+      borderWidth: 1,
+      borderColor: colors.backgroundElement,
+    },
+    orderHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+    },
+    orderTitle: {
+      fontSize: 17,
+      fontWeight: '900',
+      color: colors.text,
+    },
+    status: {
+      fontWeight: '900',
+      fontSize: 13,
+    },
+    orderId: {
+      fontSize: 10,
+      color: colors.secondaryText,
+      marginTop: 10,
+    },
+    divider: {
+      height: 1,
+      backgroundColor: colors.backgroundElement,
+      marginVertical: 13,
+    },
+    sectionTitle: {
+      fontSize: 14,
+      fontWeight: '900',
+      color: colors.text,
+      marginBottom: 10,
+    },
+    info: {
+      fontSize: 12,
+      color: colors.secondaryText,
+      marginBottom: 6,
+    },
+    productRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      marginBottom: 12,
+    },
+    productName: {
+      fontWeight: '900',
+      color: colors.text,
+    },
+    price: {
+      fontWeight: '900',
+      color: colors.text,
+    },
+    total: {
+      fontSize: 19,
+      fontWeight: '900',
+      color: BRAND_COLOR,
+      marginTop: 12,
+    },
+    statusSection: {
+      marginTop: 18,
+    },
+    statusButton: {
+      backgroundColor: BRAND_COLOR,
+      padding: 14,
+      borderRadius: 6,
+      alignItems: 'center',
+      marginTop: 8,
+    },
+    paymentButton: {
+      backgroundColor: '#008000',
+    },
+    buttonText: {
+      color: '#FFFFFF',
+      fontWeight: '900',
+    },
+  });

@@ -5,17 +5,26 @@ import {
   Alert,
   Image,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { useCart } from '@/context/CartContext';
+import { useAppTheme } from '@/context/ThemeContext';
 import { useWishlist } from '@/context/WishlistContext';
-import { API_URL } from '@/services/api';
+import { API_URL, getToken } from '@/services/api';
+
+interface ColorImage {
+  color: string;
+  image: string;
+}
 
 interface Product {
   id: string;
@@ -24,9 +33,11 @@ interface Product {
   price: number;
   oldPrice: number;
   image: string;
+  colorImages: ColorImage[];
   category: string;
   description: string;
   sizes: string[];
+  colors: string[];
   stock: number;
   rating: number;
   discount: number;
@@ -39,6 +50,10 @@ export default function ProductDetails() {
 
   const router = useRouter();
 
+  const { theme } = useAppTheme();
+  const colors = theme.colors;
+  const styles = createStyles(colors);
+
   const { addToCart } = useCart();
 
   const {
@@ -49,11 +64,115 @@ export default function ProductDetails() {
 
   const [product, setProduct] = useState<Product | null>(null);
   const [selectedSize, setSelectedSize] = useState('');
+  const [selectedColor, setSelectedColor] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
+  // TRACK RECENTLY VIEWED AND BROWSING HISTORY
+  const trackProductView = async (product: Product) => {
+    try {
+      const viewedAt = new Date().toISOString();
+
+      const recentlyViewedKey = 'fashionkart_recently_viewed';
+
+      const existingRecentlyViewed =
+        await AsyncStorage.getItem(recentlyViewedKey);
+
+      const recentlyViewed = existingRecentlyViewed
+        ? JSON.parse(existingRecentlyViewed)
+        : [];
+
+      const updatedRecentlyViewed = recentlyViewed.filter(
+        (item: any) => item.productId !== product.id
+      );
+
+      updatedRecentlyViewed.unshift({
+        productId: product.id,
+        viewedAt,
+        product,
+      });
+
+      await AsyncStorage.setItem(
+        recentlyViewedKey,
+        JSON.stringify(updatedRecentlyViewed.slice(0, 20))
+      );
+
+      const browsingHistoryKey = 'fashionkart_browsing_history';
+
+      const existingBrowsingHistory =
+        await AsyncStorage.getItem(browsingHistoryKey);
+
+      const browsingHistory = existingBrowsingHistory
+        ? JSON.parse(existingBrowsingHistory)
+        : [];
+
+      const updatedBrowsingHistory = browsingHistory.filter(
+        (item: any) => item.productId !== product.id
+      );
+
+      updatedBrowsingHistory.unshift({
+        productId: product.id,
+        viewedAt,
+        product,
+      });
+
+      await AsyncStorage.setItem(
+        browsingHistoryKey,
+        JSON.stringify(updatedBrowsingHistory.slice(0, 50))
+      );
+
+      const token = await getToken();
+
+      if (token) {
+        const recentlyViewedResponse = await fetch(
+          `${API_URL}/api/recently-viewed/${product.id}`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+          }
+        );
+
+        if (!recentlyViewedResponse.ok) {
+          console.log(
+            'Recently Viewed API Error:',
+            await recentlyViewedResponse.text()
+          );
+        }
+
+        const browsingHistoryResponse = await fetch(
+          `${API_URL}/api/browsing-history/${product.id}`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+          }
+        );
+
+        if (!browsingHistoryResponse.ok) {
+          console.log(
+            'Browsing History API Error:',
+            await browsingHistoryResponse.text()
+          );
+        } else {
+          console.log('Browsing history synchronized successfully.');
+        }
+      }
+
+      console.log('Product view tracked:', product.name);
+    } catch (error) {
+      console.log('Product Tracking Error:', error);
+    }
+  };
+
   useEffect(() => {
-    fetchProduct();
+    if (id) {
+      fetchProduct();
+    }
   }, [id]);
 
   const fetchProduct = async () => {
@@ -61,8 +180,21 @@ export default function ProductDetails() {
       setLoading(true);
       setError('');
 
-      const response = await fetch(`${API_URL}/products/${id}`);
-      const data = await response.json();
+      const response = await fetch(
+        `${API_URL}/api/products/${id}`
+      );
+
+      const responseText = await response.text();
+
+      let data;
+
+      try {
+        data = JSON.parse(responseText);
+      } catch {
+        throw new Error(
+          `Server returned an invalid response. Check API endpoint. Response: ${responseText.slice(0, 150)}`
+        );
+      }
 
       console.log('PRODUCT API RESPONSE:', JSON.stringify(data));
 
@@ -72,23 +204,30 @@ export default function ProductDetails() {
 
       const item = data.product || data;
 
-      setProduct({
+      const formattedProduct: Product = {
         id: item._id || item.id,
         name: item.name,
         brand: item.brand,
         price: Number(item.price),
         oldPrice: Number(item.oldPrice || 0),
         image: item.image,
+        colorImages: item.colorImages || [],
         category: item.category || '',
         description:
           item.description ||
           'Discover the latest fashion with FashionKart. Enjoy stylish designs, comfortable materials and great prices.',
         sizes: item.sizes || ['S', 'M', 'L', 'XL'],
+        colors: item.colors || [],
         stock: Number(item.stock || 0),
         rating: Number(item.rating || 0),
         discount: Number(item.discount || 0),
-      });
+      };
 
+      setProduct(formattedProduct);
+      setSelectedSize('');
+      setSelectedColor('');
+
+      await trackProductView(formattedProduct);
     } catch (err: any) {
       console.log('Product Fetch Error:', err.message);
       setError(err.message || 'Something went wrong.');
@@ -96,6 +235,15 @@ export default function ProductDetails() {
       setLoading(false);
     }
   };
+
+  // GET IMAGE FOR SELECTED COLOR
+  const selectedProductImage = product
+    ? (product.colorImages || []).find(
+        (item) =>
+          item.color.trim().toLowerCase() ===
+          selectedColor.trim().toLowerCase()
+      )?.image || product.image
+    : '';
 
   const wishlisted = product ? isWishlisted(product.id) : false;
 
@@ -116,7 +264,7 @@ export default function ProductDetails() {
         brand: product.brand,
         price: `₹${product.price.toLocaleString('en-IN')}`,
         oldPrice: `₹${product.oldPrice.toLocaleString('en-IN')}`,
-        image: product.image,
+        image: selectedProductImage,
       });
 
       Alert.alert(
@@ -126,6 +274,7 @@ export default function ProductDetails() {
     }
   };
 
+  // ADD PRODUCT TO BAG
   const handleAddToBag = () => {
     if (!product) return;
 
@@ -134,8 +283,16 @@ export default function ProductDetails() {
       return;
     }
 
+    if (product.colors.length > 0 && !selectedColor) {
+      Alert.alert('Select Color', 'Please select a color first.');
+      return;
+    }
+
     if (product.stock <= 0) {
-      Alert.alert('Out of Stock', 'This product is currently unavailable.');
+      Alert.alert(
+        'Out of Stock',
+        'This product is currently unavailable.'
+      );
       return;
     }
 
@@ -144,8 +301,9 @@ export default function ProductDetails() {
       name: product.name,
       brand: product.brand,
       price: product.price,
-      image: product.image,
+      image: selectedProductImage,
       size: selectedSize,
+      color: selectedColor,
     });
 
     Alert.alert(
@@ -167,7 +325,11 @@ export default function ProductDetails() {
   if (loading) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator size="large" color="#ff3f6c" />
+        <StatusBar
+          barStyle={theme.name === 'dark' ? 'light-content' : 'dark-content'}
+          backgroundColor={colors.background}
+        />
+        <ActivityIndicator size="large" color={colors.primary} />
         <Text style={styles.statusText}>Loading product...</Text>
       </View>
     );
@@ -176,6 +338,11 @@ export default function ProductDetails() {
   if (error || !product) {
     return (
       <View style={styles.center}>
+        <StatusBar
+          barStyle={theme.name === 'dark' ? 'light-content' : 'dark-content'}
+          backgroundColor={colors.background}
+        />
+
         <Text style={styles.errorText}>
           {error || 'Product not found!'}
         </Text>
@@ -195,7 +362,15 @@ export default function ProductDetails() {
     <>
       <Stack.Screen options={{ headerShown: false }} />
 
-      <ScrollView style={styles.container}>
+      <StatusBar
+        barStyle={theme.name === 'dark' ? 'light-content' : 'dark-content'}
+        backgroundColor={colors.background}
+      />
+
+      <ScrollView
+        style={styles.container}
+        showsVerticalScrollIndicator={false}
+      >
         <TouchableOpacity
           style={styles.backButton}
           onPress={() => router.back()}
@@ -204,7 +379,8 @@ export default function ProductDetails() {
         </TouchableOpacity>
 
         <Image
-          source={{ uri: product.image }}
+          key={selectedProductImage}
+          source={{ uri: selectedProductImage }}
           style={styles.image}
         />
 
@@ -237,6 +413,58 @@ export default function ProductDetails() {
             </Text>
           )}
 
+          {/* COLOR SELECTION */}
+          {product.colors.length > 0 && (
+            <>
+              <Text style={styles.heading}>Select Color</Text>
+
+              <View style={styles.colors}>
+                {product.colors.map((color) => (
+                  <TouchableOpacity
+                    key={color}
+                    style={[
+                      styles.colorButton,
+                      selectedColor === color &&
+                        styles.selectedColor,
+                    ]}
+                    onPress={() => setSelectedColor(color)}
+                  >
+                    <View
+                      style={[
+                        styles.colorDot,
+                        {
+                          backgroundColor:
+                            color.toLowerCase() === 'cream'
+                              ? '#fffdd0'
+                              : color.toLowerCase() === 'beige'
+                                ? '#f5f5dc'
+                                : color.toLowerCase() === 'gold'
+                                  ? '#d4af37'
+                                  : color.toLowerCase(),
+                        },
+                      ]}
+                    />
+
+                    <Text
+                      style={[
+                        styles.colorText,
+                        selectedColor === color &&
+                          styles.selectedColorText,
+                      ]}
+                    >
+                      {color}
+                    </Text>
+
+                    {selectedColor === color && (
+                      <Text style={styles.checkMark}>✓</Text>
+                    )}
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </>
+          )}
+
+          {/* SIZE SELECTION */}
           <Text style={styles.heading}>Select Size</Text>
 
           <View style={styles.sizes}>
@@ -261,7 +489,12 @@ export default function ProductDetails() {
             ))}
           </View>
 
-          <Text style={styles.stockText}>
+          <Text
+            style={[
+              styles.stockText,
+              product.stock <= 0 && styles.outOfStockText,
+            ]}
+          >
             {product.stock > 0
               ? 'In Stock'
               : 'Currently Out of Stock'}
@@ -308,7 +541,6 @@ export default function ProductDetails() {
             </Text>
           </TouchableOpacity>
 
-          {/* WRITE A REVIEW BUTTON */}
           <TouchableOpacity
             style={styles.reviewButton}
             onPress={() => router.push(`/reviews/${product.id}`)}
@@ -329,209 +561,270 @@ export default function ProductDetails() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#fff',
-  },
+function createStyles(colors: any) {
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
 
-  center: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
+    center: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: 20,
+      backgroundColor: colors.background,
+    },
 
-  statusText: {
-    marginTop: 12,
-    color: '#555',
-    fontSize: 15,
-  },
+    statusText: {
+      marginTop: 12,
+      color: colors.secondaryText,
+      fontSize: 15,
+    },
 
-  errorText: {
-    fontSize: 16,
-    color: '#555',
-    marginBottom: 15,
-    textAlign: 'center',
-  },
+    errorText: {
+      fontSize: 16,
+      color: colors.text,
+      marginBottom: 15,
+      textAlign: 'center',
+    },
 
-  backButton: {
-    padding: 16,
-  },
+    backButton: {
+      padding: 16,
+    },
 
-  backText: {
-    fontSize: 17,
-    color: '#ff3f6c',
-    fontWeight: 'bold',
-    marginTop: 10,
-  },
+    backText: {
+      fontSize: 17,
+      color: colors.primary,
+      fontWeight: 'bold',
+      marginTop: 10,
+    },
 
-  image: {
-    width: '100%',
-    height: 400,
-    resizeMode: 'cover',
-  },
+    image: {
+      width: '100%',
+      height: 400,
+      resizeMode: 'cover',
+      backgroundColor: colors.backgroundElement,
+    },
 
-  details: {
-    padding: 20,
-  },
+    details: {
+      padding: 20,
+    },
 
-  brand: {
-    fontSize: 20,
-    fontWeight: 'bold',
-  },
+    brand: {
+      fontSize: 20,
+      fontWeight: 'bold',
+      color: colors.text,
+    },
 
-  name: {
-    fontSize: 17,
-    color: '#555',
-    marginTop: 5,
-  },
+    name: {
+      fontSize: 17,
+      color: colors.secondaryText,
+      marginTop: 5,
+    },
 
-  priceRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 15,
-  },
+    priceRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginTop: 15,
+    },
 
-  price: {
-    fontSize: 22,
-    fontWeight: 'bold',
-  },
+    price: {
+      fontSize: 22,
+      fontWeight: 'bold',
+      color: colors.text,
+    },
 
-  oldPrice: {
-    fontSize: 16,
-    color: '#888',
-    textDecorationLine: 'line-through',
-    marginLeft: 12,
-  },
+    oldPrice: {
+      fontSize: 16,
+      color: colors.secondaryText,
+      textDecorationLine: 'line-through',
+      marginLeft: 12,
+    },
 
-  discount: {
-    color: '#ff3f6c',
-    fontWeight: 'bold',
-    marginTop: 5,
-  },
+    discount: {
+      color: colors.primary,
+      fontWeight: 'bold',
+      marginTop: 5,
+    },
 
-  rating: {
-    color: '#555',
-    marginTop: 8,
-  },
+    rating: {
+      color: colors.text,
+      marginTop: 8,
+    },
 
-  heading: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    marginTop: 25,
-    marginBottom: 15,
-  },
+    heading: {
+      fontSize: 18,
+      fontWeight: 'bold',
+      marginTop: 25,
+      marginBottom: 15,
+      color: colors.text,
+    },
 
-  sizes: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-  },
+    colors: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 10,
+    },
 
-  sizeButton: {
-    minWidth: 48,
-    height: 48,
-    paddingHorizontal: 10,
-    borderRadius: 25,
-    borderWidth: 1,
-    borderColor: '#ccc',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
+    colorButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 10,
+      paddingHorizontal: 13,
+      borderRadius: 25,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.card,
+      gap: 7,
+    },
 
-  selectedSize: {
-    backgroundColor: '#ff3f6c',
-    borderColor: '#ff3f6c',
-  },
+    selectedColor: {
+      borderColor: colors.primary,
+      backgroundColor: colors.backgroundElement,
+    },
 
-  sizeText: {
-    fontSize: 15,
-  },
+    colorDot: {
+      width: 20,
+      height: 20,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
 
-  selectedSizeText: {
-    color: '#fff',
-    fontWeight: 'bold',
-  },
+    colorText: {
+      fontSize: 14,
+      color: colors.text,
+    },
 
-  stockText: {
-    color: '#16833c',
-    marginTop: 15,
-    fontWeight: '600',
-  },
+    selectedColorText: {
+      color: colors.primary,
+      fontWeight: 'bold',
+    },
 
-  addButton: {
-    backgroundColor: '#ff3f6c',
-    padding: 17,
-    borderRadius: 6,
-    alignItems: 'center',
-    marginTop: 20,
-  },
+    checkMark: {
+      color: colors.primary,
+      fontWeight: 'bold',
+    },
 
-  disabledButton: {
-    backgroundColor: '#999',
-  },
+    sizes: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 10,
+    },
 
-  addButtonText: {
-    color: '#fff',
-    fontWeight: 'bold',
-    fontSize: 16,
-  },
+    sizeButton: {
+      minWidth: 48,
+      height: 48,
+      paddingHorizontal: 10,
+      borderRadius: 25,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.card,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
 
-  viewBagButton: {
-    backgroundColor: '#222',
-    padding: 17,
-    borderRadius: 6,
-    alignItems: 'center',
-    marginTop: 12,
-  },
+    selectedSize: {
+      backgroundColor: colors.primary,
+      borderColor: colors.primary,
+    },
 
-  viewBagText: {
-    color: '#fff',
-    fontWeight: 'bold',
-    fontSize: 14,
-  },
+    sizeText: {
+      fontSize: 15,
+      color: colors.text,
+    },
 
-  wishlistButton: {
-    borderWidth: 1,
-    borderColor: '#ccc',
-    padding: 17,
-    borderRadius: 6,
-    alignItems: 'center',
-    marginTop: 12,
-  },
+    selectedSizeText: {
+      color: '#FFFFFF',
+      fontWeight: 'bold',
+    },
 
-  activeWishlistButton: {
-    borderColor: '#ff3f6c',
-    backgroundColor: '#FFF0F5',
-  },
+    stockText: {
+      color: '#16833c',
+      marginTop: 15,
+      fontWeight: '600',
+    },
 
-  wishlistText: {
-    fontWeight: 'bold',
-    fontSize: 14,
-  },
+    outOfStockText: {
+      color: '#E53935',
+    },
 
-  activeWishlistText: {
-    color: '#ff3f6c',
-  },
+    addButton: {
+      backgroundColor: colors.primary,
+      padding: 17,
+      borderRadius: 6,
+      alignItems: 'center',
+      marginTop: 20,
+    },
 
-  reviewButton: {
-    backgroundColor: '#222',
-    padding: 17,
-    borderRadius: 6,
-    alignItems: 'center',
-    marginTop: 12,
-  },
+    disabledButton: {
+      backgroundColor: colors.secondaryText,
+    },
 
-  reviewButtonText: {
-    color: '#FFFFFF',
-    fontWeight: '900',
-    fontSize: 14,
-  },
+    addButtonText: {
+      color: '#FFFFFF',
+      fontWeight: 'bold',
+      fontSize: 16,
+    },
 
-  description: {
-    color: '#666',
-    fontSize: 15,
-    lineHeight: 24,
-  },
-});
+    viewBagButton: {
+      backgroundColor: colors.text,
+      padding: 17,
+      borderRadius: 6,
+      alignItems: 'center',
+      marginTop: 12,
+    },
+
+    viewBagText: {
+      color: colors.background,
+      fontWeight: 'bold',
+      fontSize: 14,
+    },
+
+    wishlistButton: {
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.card,
+      padding: 17,
+      borderRadius: 6,
+      alignItems: 'center',
+      marginTop: 12,
+    },
+
+    activeWishlistButton: {
+      borderColor: colors.primary,
+      backgroundColor: colors.backgroundElement,
+    },
+
+    wishlistText: {
+      fontWeight: 'bold',
+      fontSize: 14,
+      color: colors.text,
+    },
+
+    activeWishlistText: {
+      color: colors.primary,
+    },
+
+    reviewButton: {
+      backgroundColor: colors.text,
+      padding: 17,
+      borderRadius: 6,
+      alignItems: 'center',
+      marginTop: 12,
+    },
+
+    reviewButtonText: {
+      color: colors.background,
+      fontWeight: '900',
+      fontSize: 14,
+    },
+
+    description: {
+      color: colors.secondaryText,
+      fontSize: 15,
+      lineHeight: 24,
+    },
+  });
+}

@@ -1,8 +1,8 @@
 import React, {
-    createContext,
-    useContext,
-    useEffect,
-    useState,
+  createContext,
+  useContext,
+  useEffect,
+  useState,
 } from 'react';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -16,14 +16,24 @@ export type CartItem = {
   price: number;
   image: string;
   size: string;
+  color: string;
   quantity: number;
 };
 
 type CartContextType = {
   cart: CartItem[];
+  savedForLater: CartItem[];
   addToCart: (product: Omit<CartItem, 'quantity'>) => void;
-  removeFromCart: (id: string, size: string) => void;
-  updateQuantity: (id: string, size: string, quantity: number) => void;
+  removeFromCart: (id: string, size: string, color?: string) => void;
+  updateQuantity: (
+    id: string,
+    size: string,
+    quantity: number,
+    color?: string
+  ) => void;
+  saveForLater: (id: string, size: string, color?: string) => void;
+  moveToCart: (id: string, size: string, color?: string) => void;
+  removeSavedItem: (id: string, size: string, color?: string) => void;
   refreshCart: () => Promise<void>;
   cartCount: number;
 };
@@ -31,12 +41,27 @@ type CartContextType = {
 const CartContext = createContext<CartContextType | undefined>(undefined);
 
 const CART_STORAGE_KEY = 'fashionkart_cart';
+const SAVED_STORAGE_KEY = 'fashionkart_saved_for_later';
 
-export function CartProvider({ children }: { children: React.ReactNode }) {
+const sameVariant = (
+  item: CartItem,
+  id: string,
+  size: string,
+  color = ''
+) =>
+  item.id === id &&
+  item.size === size &&
+  (item.color || '') === color;
+
+export function CartProvider({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [savedForLater, setSavedForLater] = useState<CartItem[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
 
-  // Convert MongoDB cart response into the mobile app's cart format.
   const formatCartItems = (items: any[]): CartItem[] => {
     return items
       .filter((item) => item.product)
@@ -47,26 +72,29 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         price: item.product.price,
         image: item.product.image,
         size: item.size,
+        color: item.color || '',
         quantity: item.quantity,
       }));
   };
 
-  // Load cart from backend when logged in.
+  // Refresh cart from MongoDB or local storage.
   const refreshCart = async () => {
     try {
       const token = await getToken();
 
       if (!token) {
-        const savedCart = await AsyncStorage.getItem(CART_STORAGE_KEY);
+        const [savedCart, savedItems] = await Promise.all([
+          AsyncStorage.getItem(CART_STORAGE_KEY),
+          AsyncStorage.getItem(SAVED_STORAGE_KEY),
+        ]);
 
-        if (savedCart) {
-          setCart(JSON.parse(savedCart));
-        }
+        setCart(savedCart ? JSON.parse(savedCart) : []);
+        setSavedForLater(savedItems ? JSON.parse(savedItems) : []);
 
         return;
       }
 
-      const response = await fetch(`${API_URL}/cart`, {
+      const response = await fetch(`${API_URL}/api/cart`, {
         method: 'GET',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -80,13 +108,21 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       }
 
       const formattedCart = formatCartItems(data.items || []);
+      const formattedSaved = formatCartItems(data.savedForLater || []);
 
       setCart(formattedCart);
+      setSavedForLater(formattedSaved);
 
-      await AsyncStorage.setItem(
-        CART_STORAGE_KEY,
-        JSON.stringify(formattedCart)
-      );
+      await Promise.all([
+        AsyncStorage.setItem(
+          CART_STORAGE_KEY,
+          JSON.stringify(formattedCart)
+        ),
+        AsyncStorage.setItem(
+          SAVED_STORAGE_KEY,
+          JSON.stringify(formattedSaved)
+        ),
+      ]);
 
       console.log('Cart loaded from MongoDB successfully!');
     } catch (error) {
@@ -94,7 +130,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  // Load cart when the app starts.
+  // Load cart when app starts.
   useEffect(() => {
     const initializeCart = async () => {
       try {
@@ -107,46 +143,57 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     initializeCart();
   }, []);
 
-  // Save cart locally whenever it changes.
+  // Save both lists locally.
   useEffect(() => {
     if (!isLoaded) return;
 
-    AsyncStorage.setItem(
-      CART_STORAGE_KEY,
-      JSON.stringify(cart)
-    ).catch((error) => {
+    AsyncStorage.multiSet([
+      [CART_STORAGE_KEY, JSON.stringify(cart)],
+      [SAVED_STORAGE_KEY, JSON.stringify(savedForLater)],
+    ]).catch((error) => {
       console.log('Local cart saving error:', error);
     });
-  }, [cart, isLoaded]);
+  }, [cart, savedForLater, isLoaded]);
 
   // Add product to cart.
   const addToCart = (product: Omit<CartItem, 'quantity'>) => {
+    const normalizedProduct = {
+      ...product,
+      color: product.color || '',
+    };
+
     setCart((previousCart) => {
-      const existingItem = previousCart.find(
-        (item) =>
-          item.id === product.id &&
-          item.size === product.size
+      const existingItem = previousCart.find((item) =>
+        sameVariant(
+          item,
+          normalizedProduct.id,
+          normalizedProduct.size,
+          normalizedProduct.color
+        )
       );
 
       if (existingItem) {
         return previousCart.map((item) =>
-          item.id === product.id && item.size === product.size
+          sameVariant(
+            item,
+            normalizedProduct.id,
+            normalizedProduct.size,
+            normalizedProduct.color
+          )
             ? { ...item, quantity: item.quantity + 1 }
             : item
         );
       }
 
-      return [...previousCart, { ...product, quantity: 1 }];
+      return [...previousCart, { ...normalizedProduct, quantity: 1 }];
     });
 
-    // Synchronize with MongoDB.
-    const syncAddToBackend = async () => {
+    const sync = async () => {
       try {
         const token = await getToken();
-
         if (!token) return;
 
-        const response = await fetch(`${API_URL}/cart/add`, {
+        const response = await fetch(`${API_URL}/api/cart/add`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -155,6 +202,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           body: JSON.stringify({
             productId: product.id,
             size: product.size,
+            color: product.color || '',
             quantity: 1,
           }),
         });
@@ -165,30 +213,34 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           throw new Error(data.message || 'Unable to add product.');
         }
 
-        console.log('Product added to MongoDB cart!');
+        await refreshCart();
       } catch (error) {
         console.log('Cart add error:', error);
+        await refreshCart();
       }
     };
 
-    syncAddToBackend();
+    sync();
   };
 
   // Remove product from cart.
-  const removeFromCart = (id: string, size: string) => {
+  const removeFromCart = (
+    id: string,
+    size: string,
+    color = ''
+  ) => {
     setCart((previousCart) =>
       previousCart.filter(
-        (item) => !(item.id === id && item.size === size)
+        (item) => !sameVariant(item, id, size, color)
       )
     );
 
-    const syncRemoveToBackend = async () => {
+    const sync = async () => {
       try {
         const token = await getToken();
-
         if (!token) return;
 
-        const response = await fetch(`${API_URL}/cart/remove`, {
+        const response = await fetch(`${API_URL}/api/cart/remove`, {
           method: 'DELETE',
           headers: {
             'Content-Type': 'application/json',
@@ -197,6 +249,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           body: JSON.stringify({
             productId: id,
             size,
+            color,
           }),
         });
 
@@ -206,38 +259,39 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           throw new Error(data.message || 'Unable to remove product.');
         }
 
-        console.log('Product removed from MongoDB cart!');
+        await refreshCart();
       } catch (error) {
         console.log('Cart remove error:', error);
+        await refreshCart();
       }
     };
 
-    syncRemoveToBackend();
+    sync();
   };
 
   // Update product quantity.
   const updateQuantity = (
     id: string,
     size: string,
-    quantity: number
+    quantity: number,
+    color = ''
   ) => {
     if (quantity < 1) return;
 
     setCart((previousCart) =>
       previousCart.map((item) =>
-        item.id === id && item.size === size
+        sameVariant(item, id, size, color)
           ? { ...item, quantity }
           : item
       )
     );
 
-    const syncUpdateToBackend = async () => {
+    const sync = async () => {
       try {
         const token = await getToken();
-
         if (!token) return;
 
-        const response = await fetch(`${API_URL}/cart/update`, {
+        const response = await fetch(`${API_URL}/api/cart/update`, {
           method: 'PUT',
           headers: {
             'Content-Type': 'application/json',
@@ -246,6 +300,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           body: JSON.stringify({
             productId: id,
             size,
+            color,
             quantity,
           }),
         });
@@ -256,13 +311,211 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           throw new Error(data.message || 'Unable to update quantity.');
         }
 
-        console.log('Cart quantity updated in MongoDB!');
+        await refreshCart();
       } catch (error) {
         console.log('Cart update error:', error);
+        await refreshCart();
       }
     };
 
-    syncUpdateToBackend();
+    sync();
+  };
+
+  // Move product from cart to Save for Later.
+  const saveForLater = (
+    id: string,
+    size: string,
+    color = ''
+  ) => {
+    const sync = async () => {
+      try {
+        const token = await getToken();
+
+        if (token) {
+          const response = await fetch(
+            `${API_URL}/api/cart/save-for-later`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                productId: id,
+                size,
+                color,
+              }),
+            }
+          );
+
+          const data = await response.json();
+
+          if (!response.ok) {
+            throw new Error(data.message || 'Unable to save product.');
+          }
+
+          await refreshCart();
+          return;
+        }
+
+        setCart((previousCart) => {
+          const item = previousCart.find((entry) =>
+            sameVariant(entry, id, size, color)
+          );
+
+          if (!item) return previousCart;
+
+          setSavedForLater((previousSaved) => {
+            const existing = previousSaved.find((entry) =>
+              sameVariant(entry, id, size, color)
+            );
+
+            if (existing) {
+              return previousSaved.map((entry) =>
+                sameVariant(entry, id, size, color)
+                  ? { ...entry, quantity: entry.quantity + item.quantity }
+                  : entry
+              );
+            }
+
+            return [...previousSaved, item];
+          });
+
+          return previousCart.filter(
+            (entry) => !sameVariant(entry, id, size, color)
+          );
+        });
+      } catch (error) {
+        console.log('Save for later error:', error);
+        await refreshCart();
+      }
+    };
+
+    sync();
+  };
+
+  // Move product from Save for Later back to cart.
+  const moveToCart = (
+    id: string,
+    size: string,
+    color = ''
+  ) => {
+    const sync = async () => {
+      try {
+        const token = await getToken();
+
+        if (token) {
+          const response = await fetch(
+            `${API_URL}/api/cart/move-to-cart`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                productId: id,
+                size,
+                color,
+              }),
+            }
+          );
+
+          const data = await response.json();
+
+          if (!response.ok) {
+            throw new Error(data.message || 'Unable to move product.');
+          }
+
+          await refreshCart();
+          return;
+        }
+
+        setSavedForLater((previousSaved) => {
+          const item = previousSaved.find((entry) =>
+            sameVariant(entry, id, size, color)
+          );
+
+          if (!item) return previousSaved;
+
+          setCart((previousCart) => {
+            const existing = previousCart.find((entry) =>
+              sameVariant(entry, id, size, color)
+            );
+
+            if (existing) {
+              return previousCart.map((entry) =>
+                sameVariant(entry, id, size, color)
+                  ? { ...entry, quantity: entry.quantity + item.quantity }
+                  : entry
+              );
+            }
+
+            return [...previousCart, item];
+          });
+
+          return previousSaved.filter(
+            (entry) => !sameVariant(entry, id, size, color)
+          );
+        });
+      } catch (error) {
+        console.log('Move to cart error:', error);
+        await refreshCart();
+      }
+    };
+
+    sync();
+  };
+
+  // Remove product from Save for Later.
+  const removeSavedItem = (
+    id: string,
+    size: string,
+    color = ''
+  ) => {
+    const sync = async () => {
+      try {
+        const token = await getToken();
+
+        if (token) {
+          const response = await fetch(
+            `${API_URL}/api/cart/saved/remove`,
+            {
+              method: 'DELETE',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                productId: id,
+                size,
+                color,
+              }),
+            }
+          );
+
+          const data = await response.json();
+
+          if (!response.ok) {
+            throw new Error(data.message || 'Unable to remove saved product.');
+          }
+
+          await refreshCart();
+          return;
+        }
+
+        setSavedForLater((previousSaved) =>
+          previousSaved.filter(
+            (item) => !sameVariant(item, id, size, color)
+          )
+        );
+      } catch (error) {
+        console.log('Remove saved product error:', error);
+        await refreshCart();
+      }
+    };
+
+    sync();
   };
 
   const cartCount = cart.reduce(
@@ -274,9 +527,13 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     <CartContext.Provider
       value={{
         cart,
+        savedForLater,
         addToCart,
         removeFromCart,
         updateQuantity,
+        saveForLater,
+        moveToCart,
+        removeSavedItem,
         refreshCart,
         cartCount,
       }}

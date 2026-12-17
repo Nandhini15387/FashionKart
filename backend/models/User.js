@@ -32,6 +32,13 @@ const userSchema = new mongoose.Schema(
       enum: ['user', 'admin'],
       default: 'user',
     },
+
+    // User's preferred application theme
+    themePreference: {
+      type: String,
+      enum: ['system', 'light', 'dark'],
+      default: 'system',
+    },
   },
   {
     timestamps: true,

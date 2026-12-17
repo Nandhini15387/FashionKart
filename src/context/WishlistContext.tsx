@@ -1,9 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, {
-    createContext,
-    useContext,
-    useEffect,
-    useState,
+  createContext,
+  useContext,
+  useEffect,
+  useState,
 } from 'react';
 
 import { API_URL, getToken } from '../services/api';
@@ -56,7 +56,7 @@ export function WishlistProvider({
       const token = await getToken();
 
       if (token) {
-        const response = await fetch(`${API_URL}/wishlist`, {
+        const response = await fetch(`${API_URL}/api/wishlist`, {
           method: 'GET',
           headers: {
             Authorization: `Bearer ${token}`,
@@ -116,7 +116,7 @@ export function WishlistProvider({
       const token = await getToken();
 
       if (token) {
-        const response = await fetch(`${API_URL}/wishlist/add`, {
+        const response = await fetch(`${API_URL}/api/wishlist/add`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -154,7 +154,7 @@ export function WishlistProvider({
       const token = await getToken();
 
       if (token) {
-        const response = await fetch(`${API_URL}/wishlist/remove`, {
+        const response = await fetch(`${API_URL}/api/wishlist/remove`, {
           method: 'DELETE',
           headers: {
             'Content-Type': 'application/json',

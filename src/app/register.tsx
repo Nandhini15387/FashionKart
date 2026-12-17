@@ -2,24 +2,29 @@ import { useRouter } from 'expo-router';
 import { useState } from 'react';
 
 import {
-    ActivityIndicator,
-    Alert,
-    KeyboardAvoidingView,
-    Platform,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from 'react-native';
 
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { useAppTheme } from '@/context/ThemeContext';
 import { API_URL } from '../services/api';
 
 export default function RegisterScreen() {
   const router = useRouter();
+  const { theme } = useAppTheme();
+
+  const colors = theme.colors;
+  const styles = createStyles(colors);
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -73,7 +78,7 @@ export default function RegisterScreen() {
     try {
       setLoading(true);
 
-      const response = await fetch(`${API_URL}/auth/register`, {
+      const response = await fetch(`${API_URL}/api/auth/register`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -107,7 +112,6 @@ export default function RegisterScreen() {
           },
         ],
       );
-
     } catch (error) {
       Alert.alert(
         'Connection Error',
@@ -153,7 +157,7 @@ export default function RegisterScreen() {
             <TextInput
               style={styles.input}
               placeholder="Enter your full name"
-              placeholderTextColor="#999"
+              placeholderTextColor={colors.secondaryText}
               value={name}
               onChangeText={setName}
               autoCapitalize="words"
@@ -164,7 +168,7 @@ export default function RegisterScreen() {
             <TextInput
               style={styles.input}
               placeholder="Enter your email"
-              placeholderTextColor="#999"
+              placeholderTextColor={colors.secondaryText}
               keyboardType="email-address"
               autoCapitalize="none"
               value={email}
@@ -176,7 +180,7 @@ export default function RegisterScreen() {
             <TextInput
               style={styles.input}
               placeholder="Enter 10-digit mobile number"
-              placeholderTextColor="#999"
+              placeholderTextColor={colors.secondaryText}
               keyboardType="number-pad"
               maxLength={10}
               value={mobile}
@@ -189,7 +193,7 @@ export default function RegisterScreen() {
               <TextInput
                 style={styles.passwordInput}
                 placeholder="Create a password"
-                placeholderTextColor="#999"
+                placeholderTextColor={colors.secondaryText}
                 secureTextEntry={!showPassword}
                 value={password}
                 onChangeText={setPassword}
@@ -209,7 +213,7 @@ export default function RegisterScreen() {
             <TextInput
               style={styles.input}
               placeholder="Re-enter your password"
-              placeholderTextColor="#999"
+              placeholderTextColor={colors.secondaryText}
               secureTextEntry={!showPassword}
               value={confirmPassword}
               onChangeText={setConfirmPassword}
@@ -252,143 +256,146 @@ export default function RegisterScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#FFFFFF',
-  },
+const createStyles = (colors: any) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
 
-  scrollContent: {
-    flexGrow: 1,
-    paddingHorizontal: 24,
-    paddingBottom: 25,
-  },
+    scrollContent: {
+      flexGrow: 1,
+      paddingHorizontal: 24,
+      paddingBottom: 25,
+    },
 
-  backButton: {
-    marginTop: 15,
-  },
+    backButton: {
+      marginTop: 15,
+    },
 
-  backText: {
-    fontSize: 15,
-    color: '#555',
-    fontWeight: '500',
-  },
+    backText: {
+      fontSize: 15,
+      color: colors.secondaryText,
+      fontWeight: '500',
+    },
 
-  logoContainer: {
-    alignItems: 'center',
-    marginTop: 30,
-    marginBottom: 30,
-  },
+    logoContainer: {
+      alignItems: 'center',
+      marginTop: 30,
+      marginBottom: 30,
+    },
 
-  logo: {
-    fontSize: 30,
-    fontWeight: '900',
-    color: '#E91E63',
-    letterSpacing: 2,
-  },
+    logo: {
+      fontSize: 30,
+      fontWeight: '900',
+      color: colors.primary,
+      letterSpacing: 2,
+    },
 
-  tagline: {
-    fontSize: 10,
-    color: '#777',
-    letterSpacing: 3,
-    marginTop: 7,
-  },
+    tagline: {
+      fontSize: 10,
+      color: colors.secondaryText,
+      letterSpacing: 3,
+      marginTop: 7,
+    },
 
-  formContainer: {
-    width: '100%',
-  },
+    formContainer: {
+      width: '100%',
+    },
 
-  heading: {
-    fontSize: 28,
-    fontWeight: '800',
-    color: '#222',
-  },
+    heading: {
+      fontSize: 28,
+      fontWeight: '800',
+      color: colors.text,
+    },
 
-  subtitle: {
-    fontSize: 14,
-    color: '#777',
-    marginTop: 8,
-    marginBottom: 15,
-  },
+    subtitle: {
+      fontSize: 14,
+      color: colors.secondaryText,
+      marginTop: 8,
+      marginBottom: 15,
+    },
 
-  label: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#333',
-    marginBottom: 8,
-    marginTop: 15,
-  },
+    label: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.text,
+      marginBottom: 8,
+      marginTop: 15,
+    },
 
-  input: {
-    height: 52,
-    borderWidth: 1,
-    borderColor: '#DDD',
-    borderRadius: 8,
-    paddingHorizontal: 15,
-    fontSize: 15,
-    color: '#222',
-  },
+    input: {
+      height: 52,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 8,
+      paddingHorizontal: 15,
+      fontSize: 15,
+      color: colors.text,
+      backgroundColor: colors.card,
+    },
 
-  passwordContainer: {
-    height: 52,
-    borderWidth: 1,
-    borderColor: '#DDD',
-    borderRadius: 8,
-    paddingHorizontal: 15,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
+    passwordContainer: {
+      height: 52,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 8,
+      paddingHorizontal: 15,
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.card,
+    },
 
-  passwordInput: {
-    flex: 1,
-    height: '100%',
-    fontSize: 15,
-    color: '#222',
-  },
+    passwordInput: {
+      flex: 1,
+      height: '100%',
+      fontSize: 15,
+      color: colors.text,
+    },
 
-  showPassword: {
-    color: '#E91E63',
-    fontSize: 12,
-    fontWeight: '800',
-  },
+    showPassword: {
+      color: colors.primary,
+      fontSize: 12,
+      fontWeight: '800',
+    },
 
-  registerButton: {
-    height: 54,
-    backgroundColor: '#E91E63',
-    borderRadius: 8,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginTop: 28,
-  },
+    registerButton: {
+      height: 54,
+      backgroundColor: colors.primary,
+      borderRadius: 8,
+      justifyContent: 'center',
+      alignItems: 'center',
+      marginTop: 28,
+    },
 
-  registerButtonText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '800',
-    letterSpacing: 1,
-  },
+    registerButtonText: {
+      color: '#FFFFFF',
+      fontSize: 15,
+      fontWeight: '800',
+      letterSpacing: 1,
+    },
 
-  loginContainer: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    marginTop: 25,
-  },
+    loginContainer: {
+      flexDirection: 'row',
+      justifyContent: 'center',
+      marginTop: 25,
+    },
 
-  loginText: {
-    fontSize: 14,
-    color: '#777',
-  },
+    loginText: {
+      fontSize: 14,
+      color: colors.secondaryText,
+    },
 
-  loginLink: {
-    fontSize: 14,
-    color: '#E91E63',
-    fontWeight: '800',
-  },
+    loginLink: {
+      fontSize: 14,
+      color: colors.primary,
+      fontWeight: '800',
+    },
 
-  footer: {
-    textAlign: 'center',
-    color: '#AAA',
-    fontSize: 11,
-    marginTop: 35,
-  },
-});
+    footer: {
+      textAlign: 'center',
+      color: colors.secondaryText,
+      fontSize: 11,
+      marginTop: 35,
+    },
+  });

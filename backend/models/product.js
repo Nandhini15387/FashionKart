@@ -28,10 +28,28 @@ const productSchema = new mongoose.Schema(
       default: 0,
     },
 
+    // Default product image.
     image: {
       type: String,
       required: true,
     },
+
+    // Separate images for different product colors.
+    colorImages: [
+      {
+        color: {
+          type: String,
+          required: true,
+          trim: true,
+        },
+
+        image: {
+          type: String,
+          required: true,
+          trim: true,
+        },
+      },
+    ],
 
     category: {
       type: String,
@@ -41,6 +59,11 @@ const productSchema = new mongoose.Schema(
     sizes: {
       type: [String],
       default: ['S', 'M', 'L', 'XL'],
+    },
+
+    colors: {
+      type: [String],
+      default: [],
     },
 
     stock: {
@@ -67,6 +90,27 @@ const productSchema = new mongoose.Schema(
     timestamps: true,
   }
 );
+
+// Category-based recommendation queries.
+productSchema.index({
+  category: 1,
+  isActive: 1,
+  stock: 1,
+});
+
+// Popular and highly rated products.
+productSchema.index({
+  isActive: 1,
+  stock: 1,
+  rating: -1,
+});
+
+// Newest and trending products.
+productSchema.index({
+  isActive: 1,
+  stock: 1,
+  createdAt: -1,
+});
 
 const Product = mongoose.model('Product', productSchema);
 

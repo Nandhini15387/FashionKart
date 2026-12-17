@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "179617551330",
+    "project_id": "fashionkart-11575",
+    "storage_bucket": "fashionkart-11575.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:179617551330:android:d2da2c763ab8ab73aa9fbb",
+        "android_client_info": {
+          "package_name": "com.nandhinin15387.fashionkart"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAV44oY7xo84De8bCN_eVmYlidDxp4x63s"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

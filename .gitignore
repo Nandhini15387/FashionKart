@@ -13,6 +13,20 @@ backend/node_modules/
 dist/
 web-build/
 
+# Android generated files
+android/app/debug.keystore
+android/.kotlin/
+android/.gradle/
+android/**/build/
+android/local.properties
+android/.idea/
+android/captures/
+android/.cxx/
+
+# iOS generated files
+ios/Pods/
+ios/build/
+
 # Logs
 npm-debug.log*
 yarn-debug.log*
@@ -21,3 +35,6 @@ yarn-debug.log*
 # Operating system
 .DS_Store
 Thumbs.db
+
+# Expo generated
+expo-env.d.ts

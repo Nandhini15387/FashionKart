@@ -1,25 +1,33 @@
-
 import {
   Image,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
-  View
+  View,
 } from 'react-native';
 
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useCart } from '@/context/CartContext';
+import { useAppTheme } from '@/context/ThemeContext';
 
 export default function CartScreen() {
   const router = useRouter();
+  const { theme } = useAppTheme();
+
+  const colors = theme.colors;
+  const styles = createStyles(colors);
 
   const {
     cart,
+    savedForLater,
     removeFromCart,
     updateQuantity,
+    saveForLater,
+    moveToCart,
+    removeSavedItem,
   } = useCart();
 
   const total = cart.reduce(
@@ -63,9 +71,13 @@ export default function CartScreen() {
           </View>
         ) : (
           <>
-            {cart.map((item) => (
+            <Text style={styles.sectionTitle}>
+              Shopping Bag ({cart.length} items)
+            </Text>
+
+            {cart.map((item, index) => (
               <View
-                key={`${item.id}-${item.size}`}
+                key={`${item.id}-${item.size}-${item.color || 'no-color'}-${index}`}
                 style={styles.cartItem}
               >
                 <Image
@@ -82,9 +94,15 @@ export default function CartScreen() {
                     {item.name}
                   </Text>
 
-                  <Text style={styles.size}>
+                  <Text style={styles.variant}>
                     Size: {item.size}
                   </Text>
+
+                  {!!item.color && (
+                    <Text style={styles.variant}>
+                      Color: {item.color}
+                    </Text>
+                  )}
 
                   <Text style={styles.price}>
                     ₹{item.price.toLocaleString('en-IN')}
@@ -97,7 +115,8 @@ export default function CartScreen() {
                         updateQuantity(
                           item.id,
                           item.size,
-                          item.quantity - 1
+                          item.quantity - 1,
+                          item.color
                         )
                       }
                     >
@@ -114,7 +133,8 @@ export default function CartScreen() {
                         updateQuantity(
                           item.id,
                           item.size,
-                          item.quantity + 1
+                          item.quantity + 1,
+                          item.color
                         )
                       }
                     >
@@ -122,15 +142,35 @@ export default function CartScreen() {
                     </TouchableOpacity>
                   </View>
 
-                  <TouchableOpacity
-                    onPress={() =>
-                      removeFromCart(item.id, item.size)
-                    }
-                  >
-                    <Text style={styles.removeButton}>
-                      REMOVE
-                    </Text>
-                  </TouchableOpacity>
+                  <View style={styles.actionRow}>
+                    <TouchableOpacity
+                      onPress={() =>
+                        saveForLater(
+                          item.id,
+                          item.size,
+                          item.color
+                        )
+                      }
+                    >
+                      <Text style={styles.saveButton}>
+                        SAVE FOR LATER
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      onPress={() =>
+                        removeFromCart(
+                          item.id,
+                          item.size,
+                          item.color
+                        )
+                      }
+                    >
+                      <Text style={styles.removeButton}>
+                        REMOVE
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
                 </View>
               </View>
             ))}
@@ -176,223 +216,372 @@ export default function CartScreen() {
             <TouchableOpacity
               style={styles.checkoutButton}
               onPress={() => router.push('/checkout')}
-   >
-                <Text style={styles.checkoutText}>
-                  PLACE ORDER →
-                </Text>
+            >
+              <Text style={styles.checkoutText}>
+                PLACE ORDER →
+              </Text>
             </TouchableOpacity>
           </>
         )}
+
+        {/* SAVED FOR LATER - ALWAYS VISIBLE */}
+        <View style={styles.savedSection}>
+          <Text style={styles.sectionTitle}>
+            SAVED FOR LATER ({savedForLater.length})
+          </Text>
+
+          {savedForLater.length === 0 ? (
+            <View style={styles.savedEmptyContainer}>
+              <Text style={styles.savedEmptyText}>
+                No saved items yet.
+              </Text>
+
+              <Text style={styles.savedHint}>
+                Products you save for later will appear here.
+              </Text>
+            </View>
+          ) : (
+            savedForLater.map((item, index) => (
+              <View
+                key={`${item.id}-${item.size}-${item.color || 'no-color'}-${index}`}
+                style={styles.cartItem}
+              >
+                <Image
+                  source={{ uri: item.image }}
+                  style={styles.productImage}
+                />
+
+                <View style={styles.productDetails}>
+                  <Text style={styles.brand}>
+                    {item.brand}
+                  </Text>
+
+                  <Text style={styles.productName}>
+                    {item.name}
+                  </Text>
+
+                  <Text style={styles.variant}>
+                    Size: {item.size}
+                  </Text>
+
+                  {!!item.color && (
+                    <Text style={styles.variant}>
+                      Color: {item.color}
+                    </Text>
+                  )}
+
+                  <Text style={styles.price}>
+                    ₹{item.price.toLocaleString('en-IN')}
+                  </Text>
+
+                  <TouchableOpacity
+                    style={styles.moveButton}
+                    onPress={() =>
+                      moveToCart(
+                        item.id,
+                        item.size,
+                        item.color
+                      )
+                    }
+                  >
+                    <Text style={styles.moveButtonText}>
+                      MOVE TO BAG
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    onPress={() =>
+                      removeSavedItem(
+                        item.id,
+                        item.size,
+                        item.color
+                      )
+                    }
+                  >
+                    <Text style={styles.removeButton}>
+                      REMOVE
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ))
+          )}
+        </View>
       </ScrollView>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#FFFFFF',
-  },
+const createStyles = (colors: any) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
 
-  header: {
-    height: 58,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    borderBottomWidth: 1,
-    borderBottomColor: '#EEEEEE',
-  },
+    header: {
+      height: 58,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 18,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.backgroundSelected,
+    },
 
-  backButton: {
-    fontSize: 35,
-    color: '#222222',
-  },
+    backButton: {
+      fontSize: 35,
+      color: colors.text,
+    },
 
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: '#222222',
-  },
+    headerTitle: {
+      fontSize: 18,
+      fontWeight: '900',
+      color: colors.text,
+    },
 
-  content: {
-    padding: 16,
-    flexGrow: 1,
-  },
+    content: {
+      padding: 16,
+      flexGrow: 1,
+    },
 
-  emptyContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 100,
-  },
+    sectionTitle: {
+      fontSize: 17,
+      fontWeight: '900',
+      color: colors.text,
+      marginBottom: 15,
+    },
 
-  emptyIcon: {
-    fontSize: 65,
-  },
+    emptyContainer: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 70,
+    },
 
-  emptyTitle: {
-    fontSize: 21,
-    fontWeight: '900',
-    marginTop: 20,
-    color: '#222222',
-  },
+    emptyIcon: {
+      fontSize: 65,
+    },
 
-  emptyText: {
-    color: '#888888',
-    marginTop: 10,
-    textAlign: 'center',
-  },
+    emptyTitle: {
+      fontSize: 21,
+      fontWeight: '900',
+      marginTop: 20,
+      color: colors.text,
+    },
 
-  shopButton: {
-    backgroundColor: '#E91E63',
-    padding: 15,
-    paddingHorizontal: 30,
-    marginTop: 25,
-    borderRadius: 6,
-  },
+    emptyText: {
+      color: colors.secondaryText,
+      marginTop: 10,
+      textAlign: 'center',
+    },
 
-  shopButtonText: {
-    color: '#FFFFFF',
-    fontWeight: '900',
-  },
+    shopButton: {
+      backgroundColor: colors.text,
+      padding: 15,
+      paddingHorizontal: 30,
+      marginTop: 25,
+      borderRadius: 6,
+    },
 
-  cartItem: {
-    flexDirection: 'row',
-    padding: 12,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 8,
-    marginBottom: 15,
-    borderWidth: 1,
-    borderColor: '#EEEEEE',
-  },
+    shopButtonText: {
+      color: colors.background,
+      fontWeight: '900',
+    },
 
-  productImage: {
-    width: 115,
-    height: 145,
-    borderRadius: 6,
-    backgroundColor: '#F4F4F4',
-  },
+    cartItem: {
+      flexDirection: 'row',
+      padding: 12,
+      backgroundColor: colors.card,
+      borderRadius: 8,
+      marginBottom: 15,
+      borderWidth: 1,
+      borderColor: colors.backgroundSelected,
+    },
 
-  productDetails: {
-    flex: 1,
-    marginLeft: 13,
-  },
+    productImage: {
+      width: 115,
+      height: 145,
+      borderRadius: 6,
+      backgroundColor: colors.backgroundElement,
+    },
 
-  brand: {
-    fontSize: 15,
-    fontWeight: '900',
-    color: '#222222',
-  },
+    productDetails: {
+      flex: 1,
+      marginLeft: 13,
+    },
 
-  productName: {
-    fontSize: 12,
-    color: '#777777',
-    marginTop: 5,
-  },
+    brand: {
+      fontSize: 15,
+      fontWeight: '900',
+      color: colors.text,
+    },
 
-  size: {
-    fontSize: 12,
-    color: '#555555',
-    marginTop: 8,
-  },
+    productName: {
+      fontSize: 12,
+      color: colors.secondaryText,
+      marginTop: 5,
+    },
 
-  price: {
-    fontSize: 15,
-    fontWeight: '900',
-    marginTop: 8,
-    color: '#222222',
-  },
+    variant: {
+      fontSize: 12,
+      color: colors.secondaryText,
+      marginTop: 6,
+    },
 
-  quantityContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 10,
-    marginBottom: 8,
-  },
+    price: {
+      fontSize: 15,
+      fontWeight: '900',
+      marginTop: 8,
+      color: colors.text,
+    },
 
-  quantityButton: {
-    width: 28,
-    height: 28,
-    borderWidth: 1,
-    borderColor: '#DDDDDD',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 4,
-  },
+    quantityContainer: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginTop: 10,
+      marginBottom: 8,
+    },
 
-  quantityText: {
-    fontSize: 18,
-    color: '#222222',
-  },
+    quantityButton: {
+      width: 28,
+      height: 28,
+      borderWidth: 1,
+      borderColor: colors.backgroundSelected,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 4,
+    },
 
-  quantity: {
-    marginHorizontal: 15,
-    fontWeight: '800',
-  },
+    quantityText: {
+      fontSize: 18,
+      color: colors.text,
+    },
 
-  removeButton: {
-    color: '#E91E63',
-    fontWeight: '900',
-    fontSize: 11,
-    marginTop: 5,
-  },
+    quantity: {
+      marginHorizontal: 15,
+      fontWeight: '800',
+      color: colors.text,
+    },
 
-  billContainer: {
-    padding: 16,
-    borderWidth: 1,
-    borderColor: '#EEEEEE',
-    borderRadius: 8,
-    marginTop: 10,
-  },
+    actionRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      marginTop: 8,
+    },
 
-  billTitle: {
-    fontSize: 15,
-    fontWeight: '900',
-    marginBottom: 15,
-    color: '#222222',
-  },
+    saveButton: {
+      color: colors.secondaryText,
+      fontWeight: '900',
+      fontSize: 11,
+      marginRight: 15,
+    },
 
-  billRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginVertical: 8,
-  },
+    removeButton: {
+      color: colors.secondaryText,
+      fontWeight: '900',
+      fontSize: 11,
+      marginTop: 8,
+    },
 
-  billText: {
-    fontSize: 13,
-    color: '#555555',
-  },
+    billContainer: {
+      padding: 16,
+      borderWidth: 1,
+      borderColor: colors.backgroundSelected,
+      borderRadius: 8,
+      marginTop: 10,
+      backgroundColor: colors.card,
+    },
 
-  freeDelivery: {
-    color: '#008000',
-    fontWeight: '900',
-  },
+    billTitle: {
+      fontSize: 15,
+      fontWeight: '900',
+      marginBottom: 15,
+      color: colors.text,
+    },
 
-  divider: {
-    height: 1,
-    backgroundColor: '#EEEEEE',
-    marginVertical: 10,
-  },
+    billRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      marginVertical: 8,
+    },
 
-  totalText: {
-    fontSize: 16,
-    fontWeight: '900',
-    color: '#222222',
-  },
+    billText: {
+      fontSize: 13,
+      color: colors.secondaryText,
+    },
 
-  checkoutButton: {
-    backgroundColor: '#E91E63',
-    padding: 17,
-    borderRadius: 7,
-    alignItems: 'center',
-    marginTop: 20,
-    marginBottom: 20,
-  },
+    freeDelivery: {
+      color: colors.secondaryText,
+      fontWeight: '900',
+    },
 
-  checkoutText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '900',
-  },
-});
+    divider: {
+      height: 1,
+      backgroundColor: colors.backgroundSelected,
+      marginVertical: 10,
+    },
+
+    totalText: {
+      fontSize: 16,
+      fontWeight: '900',
+      color: colors.text,
+    },
+
+    checkoutButton: {
+      backgroundColor: colors.text,
+      padding: 17,
+      borderRadius: 7,
+      alignItems: 'center',
+      marginTop: 20,
+      marginBottom: 20,
+    },
+
+    checkoutText: {
+      color: colors.background,
+      fontSize: 15,
+      fontWeight: '900',
+    },
+
+    savedSection: {
+      marginTop: 25,
+      paddingTop: 15,
+      borderTopWidth: 1,
+      borderTopColor: colors.backgroundSelected,
+    },
+
+    savedEmptyContainer: {
+      padding: 20,
+      backgroundColor: colors.backgroundElement,
+      borderRadius: 8,
+      alignItems: 'center',
+    },
+
+    savedEmptyText: {
+      color: colors.text,
+      fontSize: 14,
+      fontWeight: '700',
+    },
+
+    savedHint: {
+      color: colors.secondaryText,
+      fontSize: 12,
+      marginTop: 6,
+      textAlign: 'center',
+    },
+
+    moveButton: {
+      backgroundColor: colors.text,
+      paddingVertical: 9,
+      paddingHorizontal: 12,
+      borderRadius: 5,
+      alignSelf: 'flex-start',
+      marginTop: 12,
+    },
+
+    moveButtonText: {
+      color: colors.background,
+      fontSize: 11,
+      fontWeight: '900',
+    },
+  });

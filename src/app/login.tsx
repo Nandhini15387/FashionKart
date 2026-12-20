@@ -30,6 +30,25 @@ import { useAppTheme } from '@/context/ThemeContext';
 const RECENTLY_VIEWED_KEY = 'fashionkart_recently_viewed';
 const BROWSING_HISTORY_KEY = 'fashionkart_browsing_history';
 
+// Cross-platform message handler.
+const showMessage = (
+  title: string,
+  message: string,
+  onContinue?: () => void
+) => {
+  if (Platform.OS === 'web') {
+    window.alert(`${title}\n\n${message}`);
+    onContinue?.();
+  } else {
+    Alert.alert(title, message, [
+      {
+        text: 'OK',
+        onPress: onContinue,
+      },
+    ]);
+  }
+};
+
 // Safely parse server responses.
 const parseResponse = async (response: Response) => {
   const responseText = await response.text();
@@ -71,7 +90,6 @@ const syncThemePreference = async (
       savedTheme === 'dark'
     ) {
       await setThemeMode(savedTheme);
-
       console.log('Theme preference synchronized successfully.');
     }
   } catch (error) {
@@ -258,7 +276,7 @@ export default function LoginScreen() {
 
   const handleLogin = async () => {
     if (!email.trim() || !password.trim()) {
-      Alert.alert(
+      showMessage(
         'Missing Details',
         'Please enter your email and password.'
       );
@@ -266,7 +284,7 @@ export default function LoginScreen() {
     }
 
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      Alert.alert(
+      showMessage(
         'Invalid Email',
         'Please enter a valid email address.'
       );
@@ -290,7 +308,7 @@ export default function LoginScreen() {
       const data = await parseResponse(response);
 
       if (!response.ok) {
-        Alert.alert(
+        showMessage(
           'Login Failed',
           data.message || 'Invalid email or password.'
         );
@@ -298,8 +316,8 @@ export default function LoginScreen() {
       }
 
       if (!data.token) {
-        Alert.alert(
-          'Error',
+        showMessage(
+          'Login Error',
           'Login token was not received.'
         );
         return;
@@ -318,18 +336,14 @@ export default function LoginScreen() {
       // Register this device for push notifications.
       await registerDeviceForNotifications(data.token);
 
-      Alert.alert(
+      // Display success and automatically navigate to Home.
+      showMessage(
         'Login Successful',
-        `Welcome back, ${data.user?.name || 'User'}!`,
-        [
-          {
-            text: 'Continue',
-            onPress: () => router.replace('/'),
-          },
-        ]
+        `Welcome back, ${data.user?.name || 'User'}! You are now logged in to FashionKart.`,
+        () => router.replace('/')
       );
     } catch (error: any) {
-      Alert.alert(
+      showMessage(
         'Connection Error',
         error.message ||
           'Unable to connect to FashionKart server. Please check your internet connection and try again.'
@@ -405,7 +419,7 @@ export default function LoginScreen() {
             <TouchableOpacity
               style={styles.forgotButton}
               onPress={() =>
-                Alert.alert(
+                showMessage(
                   'Forgot Password',
                   'Password recovery will be available in a future update.'
                 )

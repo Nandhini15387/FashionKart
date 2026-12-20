@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 
 import {
   ActivityIndicator,
   Alert,
   Image,
+  Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -11,15 +13,29 @@ import {
   View,
 } from 'react-native';
 
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAppTheme } from '@/context/ThemeContext';
 import { useCart } from '../context/CartContext';
 import { API_URL, getToken } from '../services/api';
 
+type MockPaymentInfo = {
+  orderId: string;
+  amount: number;
+};
+
 export default function CheckoutScreen() {
   const router = useRouter();
+
+  const goBackSafely = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/');
+    }
+  };
+
   const { refreshCart } = useCart();
   const { theme } = useAppTheme();
 
@@ -34,7 +50,33 @@ export default function CheckoutScreen() {
   const [placingOrder, setPlacingOrder] = useState(false);
   const [acceptingChanges, setAcceptingChanges] = useState(false);
   const [reviewInfo, setReviewInfo] = useState<any>(null);
-  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<'COD' | 'MOCK'>('COD');
+
+  const [selectedPaymentMethod, setSelectedPaymentMethod] =
+    useState<'COD' | 'MOCK'>('COD');
+
+  const [mockPayment, setMockPayment] =
+    useState<MockPaymentInfo | null>(null);
+
+  // CROSS-PLATFORM MESSAGE
+  const showMessage = (
+    title: string,
+    message: string,
+    onContinue?: () => void
+  ) => {
+    if (Platform.OS === 'web') {
+      window.alert(`${title}\n\n${message}`);
+      onContinue?.();
+      return;
+    }
+
+    Alert.alert(
+      title,
+      message,
+      onContinue
+        ? [{ text: 'Continue Shopping', onPress: onContinue }]
+        : [{ text: 'OK' }]
+    );
+  };
 
   // SAFELY PARSE API RESPONSE
   const parseResponse = async (
@@ -66,8 +108,16 @@ export default function CheckoutScreen() {
       const token = await getToken();
 
       if (!token) {
-        Alert.alert('Login Required', 'Please log in to continue.');
-        router.replace('/login');
+        showMessage(
+          'Login Required',
+          'Please log in to continue.',
+          () => router.replace('/login')
+        );
+
+        if (Platform.OS !== 'web') {
+          router.replace('/login');
+        }
+
         return;
       }
 
@@ -97,11 +147,13 @@ export default function CheckoutScreen() {
         setSelectedAddress(defaultAddress._id);
       } else if (savedAddresses.length > 0) {
         setSelectedAddress(savedAddresses[0]._id);
+      } else {
+        setSelectedAddress('');
       }
     } catch (error: any) {
       console.log('Checkout loading error:', error);
 
-      Alert.alert(
+      showMessage(
         'Error',
         error.message || 'Unable to load checkout details.'
       );
@@ -110,11 +162,15 @@ export default function CheckoutScreen() {
     }
   };
 
-  useEffect(() => {
-    fetchCheckoutData();
-  }, []);
+  // REFRESH CHECKOUT EVERY TIME THE SCREEN OPENS
+  useFocusEffect(
+    useCallback(() => {
+      setLoading(true);
+      fetchCheckoutData();
+    }, [])
+  );
 
-// ACCEPT PRICE AND STOCK CHANGES
+  // ACCEPT PRICE AND STOCK CHANGES
   const acceptCartChanges = async () => {
     try {
       setAcceptingChanges(true);
@@ -136,19 +192,19 @@ export default function CheckoutScreen() {
         }
       );
 
-      const data = await parseResponse(response);
+      await parseResponse(response);
 
       setReviewInfo(null);
 
       await refreshCart();
       await fetchCheckoutData();
 
-      Alert.alert(
+      showMessage(
         'Cart Updated',
         'Your cart has been updated with the latest prices and available products. Please review your order before placing it.'
       );
     } catch (error: any) {
-      Alert.alert(
+      showMessage(
         'Update Failed',
         error.message || 'Unable to accept cart changes.'
       );
@@ -163,65 +219,65 @@ export default function CheckoutScreen() {
     scenario: 'success' | 'failure'
   ) => {
     try {
+      setMockPayment(null);
       setPlacingOrder(true);
 
       const token = await getToken();
 
       if (!token) {
-        Alert.alert('Login Required', 'Please log in again.');
-        router.replace('/login');
+        showMessage(
+          'Login Required',
+          'Please log in again.',
+          () => router.replace('/login')
+        );
+
+        if (Platform.OS !== 'web') {
+          router.replace('/login');
+        }
+
         return;
       }
 
-      const response = await fetch(`${API_URL}/api/payments/mock/complete`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ orderId, scenario }),
-      });
+      const response = await fetch(
+        `${API_URL}/api/payments/mock/complete`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ orderId, scenario }),
+        }
+      );
 
       const data = await parseResponse(response, true);
 
       if (!response.ok || !data.success) {
-        throw new Error(data.message || 'Unable to complete test payment.');
+        throw new Error(
+          data.message || 'Unable to complete test payment.'
+        );
       }
 
       setReviewInfo(null);
       await refreshCart();
 
       if (scenario === 'success') {
-        Alert.alert(
+        showMessage(
           'Test Payment Successful!',
-          `Your simulated payment was successful.
-Order ID: ${orderId}
-
-TEST MODE — NO REAL MONEY WAS CHARGED.`,
-          [
-            {
-              text: 'Continue Shopping',
-              onPress: () => router.replace('/'),
-            },
-          ]
+          `Your simulated payment was successful.\nOrder ID: ${orderId}\n\nTEST MODE — NO REAL MONEY WAS CHARGED.`,
+          () => router.replace('/')
         );
       } else {
-        Alert.alert(
+        showMessage(
           'Test Payment Failed',
-          `${data.message || 'The simulated payment was declined.'}
-
-The test order was cancelled and reserved stock was restored. No real money was charged.`,
-          [
-            {
-              text: 'Continue Shopping',
-              onPress: () => router.replace('/'),
-            },
-          ]
+          `${data.message || 'The simulated payment was declined.'}\n\nThe test order was cancelled and reserved stock was restored. No real money was charged.`,
+          () => router.replace('/')
         );
       }
     } catch (error: any) {
       console.log('Mock payment completion error:', error);
-      Alert.alert(
+
+      showMessage(
         'Test Payment Error',
         error.message || 'Unable to complete the test payment.'
       );
@@ -233,12 +289,18 @@ The test order was cancelled and reserved stock was restored. No real money was 
   // PLACE ORDER
   const placeOrder = async () => {
     if (!selectedAddress) {
-      Alert.alert('Select Address', 'Please select a delivery address.');
+      showMessage(
+        'Select Address',
+        'Please select a delivery address.'
+      );
       return;
     }
 
     if (!cart || !cart.items || cart.items.length === 0) {
-      Alert.alert('Empty Cart', 'Please add products to your bag.');
+      showMessage(
+        'Empty Cart',
+        'Please add products to your bag.'
+      );
       return;
     }
 
@@ -248,13 +310,20 @@ The test order was cancelled and reserved stock was restored. No real money was 
       const token = await getToken();
 
       if (!token) {
-        Alert.alert('Login Required', 'Please log in again.');
-        router.replace('/login');
+        showMessage(
+          'Login Required',
+          'Please log in again.',
+          () => router.replace('/login')
+        );
+
+        if (Platform.OS !== 'web') {
+          router.replace('/login');
+        }
+
         return;
       }
 
-      // MOCK PAYMENT: create a pending test order, then let the user
-      // explicitly simulate either a successful or failed payment.
+      // MOCK PAYMENT: CREATE A PENDING TEST ORDER
       if (selectedPaymentMethod === 'MOCK') {
         const mockResponse = await fetch(
           `${API_URL}/api/payments/mock/create-order`,
@@ -278,41 +347,24 @@ The test order was cancelled and reserved stock was restored. No real money was 
           return;
         }
 
-        if (!mockResponse.ok || !mockData.success || !mockData.order?._id) {
+        if (
+          !mockResponse.ok ||
+          !mockData.success ||
+          !mockData.order?._id
+        ) {
           throw new Error(
-            mockData.message || 'Unable to create the test payment order.'
+            mockData.message ||
+              'Unable to create the test payment order.'
           );
         }
 
         setReviewInfo(null);
 
-        const mockOrderId = mockData.order._id;
-        const mockAmount = mockData.order.totalAmount;
-
-        Alert.alert(
-          'TEST PAYMENT — NO REAL MONEY',
-          `Test order created successfully.
-
-Amount: ₹${mockAmount}
-Order ID: ${mockOrderId}
-
-Choose an outcome to simulate. No card, UPI, or bank details are required.`,
-          [
-            {
-              text: 'Simulate Success',
-              onPress: () => completeMockPayment(mockOrderId, 'success'),
-            },
-            {
-              text: 'Simulate Failure',
-              style: 'destructive',
-              onPress: () => completeMockPayment(mockOrderId, 'failure'),
-            },
-            {
-              text: 'Later',
-              style: 'cancel',
-            },
-          ]
-        );
+        // OPEN THE CROSS-PLATFORM PAYMENT MODAL
+        setMockPayment({
+          orderId: mockData.order._id,
+          amount: mockData.order.totalAmount,
+        });
 
         return;
       }
@@ -329,16 +381,12 @@ Choose an outcome to simulate. No card, UPI, or bank details are required.`,
         }),
       });
 
-      // IMPORTANT: Read the response before checking HTTP status.
-      // A 409 response may contain cart price/stock review information.
       const data = await parseResponse(response, true);
 
       // HANDLE CART PRICE OR STOCK CHANGES
       if (response.status === 409 && data.requiresReview) {
         setReviewInfo(data);
-
         console.log('Cart requires review:', data);
-
         return;
       }
 
@@ -350,20 +398,15 @@ Choose an outcome to simulate. No card, UPI, or bank details are required.`,
 
       await refreshCart();
 
-      Alert.alert(
+      showMessage(
         'Order Placed Successfully!',
         `Your order has been placed.\nOrder ID: ${data.order._id}\nTotal: ₹${data.order.totalAmount}`,
-        [
-          {
-            text: 'Continue Shopping',
-            onPress: () => router.replace('/'),
-          },
-        ]
+        () => router.replace('/')
       );
     } catch (error: any) {
       console.log('Order placement error:', error);
 
-      Alert.alert(
+      showMessage(
         'Order Failed',
         error.message || 'Something went wrong.'
       );
@@ -448,7 +491,7 @@ Choose an outcome to simulate. No card, UPI, or bank details are required.`,
 
             <Text style={styles.updatedTotal}>
               Updated Total: ₹{reviewInfo.updatedTotalAmount || 0}
-             </Text>
+            </Text>
 
             <Text style={styles.reviewHint}>
               Your order has not been placed. Accept the changes to
@@ -593,16 +636,21 @@ Choose an outcome to simulate. No card, UPI, or bank details are required.`,
           <TouchableOpacity
             style={[
               styles.paymentCard,
-              selectedPaymentMethod === 'COD' && styles.selectedPaymentCard,
-              selectedPaymentMethod !== 'COD' && styles.unselectedPaymentCard,
+              selectedPaymentMethod === 'COD' &&
+                styles.selectedPaymentCard,
+              selectedPaymentMethod !== 'COD' &&
+                styles.unselectedPaymentCard,
             ]}
             onPress={() => setSelectedPaymentMethod('COD')}
             activeOpacity={0.8}
-           >
+          >
             <Text style={styles.paymentIcon}>💵</Text>
 
             <View style={styles.paymentCardContent}>
-              <Text style={styles.paymentTitle}>Cash on Delivery</Text>
+              <Text style={styles.paymentTitle}>
+                Cash on Delivery
+              </Text>
+
               <Text style={styles.paymentSubtitle}>
                 Pay when your order arrives.
               </Text>
@@ -617,8 +665,10 @@ Choose an outcome to simulate. No card, UPI, or bank details are required.`,
             style={[
               styles.paymentCard,
               styles.mockPaymentCard,
-              selectedPaymentMethod === 'MOCK' && styles.selectedPaymentCard,
-              selectedPaymentMethod !== 'MOCK' && styles.unselectedPaymentCard,
+              selectedPaymentMethod === 'MOCK' &&
+                styles.selectedPaymentCard,
+              selectedPaymentMethod !== 'MOCK' &&
+                styles.unselectedPaymentCard,
             ]}
             onPress={() => setSelectedPaymentMethod('MOCK')}
             activeOpacity={0.8}
@@ -626,10 +676,14 @@ Choose an outcome to simulate. No card, UPI, or bank details are required.`,
             <Text style={styles.paymentIcon}>🧪</Text>
 
             <View style={styles.paymentCardContent}>
-              <Text style={styles.paymentTitle}>Test Payment (Mock)</Text>
+              <Text style={styles.paymentTitle}>
+                Test Payment (Mock)
+              </Text>
+
               <Text style={styles.paymentSubtitle}>
                 Simulate payment success or failure.
               </Text>
+
               <Text style={styles.testModeLabel}>
                 TEST MODE — NO REAL MONEY
               </Text>
@@ -697,6 +751,108 @@ Choose an outcome to simulate. No card, UPI, or bank details are required.`,
           </Text>
         </TouchableOpacity>
       </ScrollView>
+
+      {/* MOCK PAYMENT MODAL */}
+      <Modal
+        visible={Boolean(mockPayment)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setMockPayment(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalIcon}>🧪</Text>
+
+            <Text style={styles.modalTitle}>
+              Test Payment
+            </Text>
+
+            <Text style={styles.modalWarning}>
+              TEST MODE — NO REAL MONEY
+            </Text>
+
+            <Text style={styles.modalDescription}>
+              Your test order has been created successfully.
+            </Text>
+
+            <View style={styles.modalAmountBox}>
+              <Text style={styles.modalAmountLabel}>
+                Payment Amount
+              </Text>
+
+              <Text style={styles.modalAmount}>
+                ₹{mockPayment?.amount}
+              </Text>
+            </View>
+
+            <Text style={styles.modalOrderId}>
+              Order ID: {mockPayment?.orderId}
+            </Text>
+
+            <Text style={styles.modalInstructions}>
+              Choose an outcome to simulate. No card, UPI, or bank
+              details are required.
+            </Text>
+
+            <TouchableOpacity
+              style={[
+                styles.modalSuccessButton,
+                placingOrder && styles.disabledButton,
+              ]}
+              disabled={placingOrder}
+              onPress={() => {
+                if (mockPayment) {
+                  completeMockPayment(
+                    mockPayment.orderId,
+                    'success'
+                  );
+                }
+              }}
+            >
+              <Text style={styles.modalButtonText}>
+                {placingOrder
+                  ? 'PROCESSING...'
+                  : '✓ SIMULATE SUCCESS'}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.modalFailureButton,
+                placingOrder && styles.disabledButton,
+              ]}
+              disabled={placingOrder}
+              onPress={() => {
+                if (mockPayment) {
+                  completeMockPayment(
+                    mockPayment.orderId,
+                    'failure'
+                  );
+                }
+              }}
+            >
+              <Text style={styles.modalButtonText}>
+                ✕ SIMULATE FAILURE
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.modalLaterButton}
+              disabled={placingOrder}
+              onPress={() => setMockPayment(null)}
+            >
+              <Text style={styles.modalLaterText}>
+                LATER
+              </Text>
+            </TouchableOpacity>
+
+            <Text style={styles.modalFooter}>
+              This is a simulated transaction. No real payment will
+              be collected.
+            </Text>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -748,7 +904,7 @@ const createStyles = (colors: any) =>
       marginBottom: 12,
       padding: 16,
       borderRadius: 10,
-       borderWidth: 1,
+      borderWidth: 1,
       borderColor: '#ffb347',
     },
 
@@ -968,7 +1124,7 @@ const createStyles = (colors: any) =>
       color: '#D97706',
       fontSize: 11,
       fontWeight: '900',
-       marginTop: 6,
+      marginTop: 6,
     },
 
     paymentIcon: {
@@ -1040,5 +1196,131 @@ const createStyles = (colors: any) =>
       color: '#FFFFFF',
       fontWeight: 'bold',
       fontSize: 16,
+    },
+
+    // MOCK PAYMENT MODAL
+    modalOverlay: {
+      flex: 1,
+      backgroundColor: 'rgba(0,0,0,0.7)',
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: 20,
+    },
+
+    modalCard: {
+      width: '100%',
+      maxWidth: 430,
+      backgroundColor: colors.card,
+      borderRadius: 18,
+      padding: 24,
+      alignItems: 'center',
+      elevation: 10,
+    },
+
+    modalIcon: {
+      fontSize: 42,
+      marginBottom: 8,
+    },
+
+    modalTitle: {
+      fontSize: 24,
+      fontWeight: 'bold',
+      color: colors.text,
+      textAlign: 'center',
+    },
+
+    modalWarning: {
+      color: '#D97706',
+      fontWeight: '900',
+      fontSize: 12,
+      marginTop: 8,
+    },
+
+    modalDescription: {
+      color: colors.secondaryText,
+      fontSize: 14,
+      textAlign: 'center',
+      marginTop: 14,
+    },
+
+    modalAmountBox: {
+      width: '100%',
+      backgroundColor: colors.backgroundElement,
+      padding: 16,
+      borderRadius: 10,
+      alignItems: 'center',
+      marginTop: 18,
+    },
+
+    modalAmountLabel: {
+      fontSize: 13,
+      color: colors.secondaryText,
+    },
+
+    modalAmount: {
+      fontSize: 28,
+      fontWeight: 'bold',
+      color: colors.primary,
+      marginTop: 5,
+    },
+
+    modalOrderId: {
+      color: colors.secondaryText,
+      fontSize: 11,
+      marginTop: 12,
+      textAlign: 'center',
+    },
+
+    modalInstructions: {
+      color: colors.secondaryText,
+      fontSize: 13,
+      lineHeight: 19,
+      textAlign: 'center',
+      marginTop: 12,
+      marginBottom: 18,
+    },
+
+    modalSuccessButton: {
+      width: '100%',
+      backgroundColor: '#159447',
+      padding: 15,
+      borderRadius: 9,
+      alignItems: 'center',
+      marginBottom: 10,
+    },
+
+    modalFailureButton: {
+      width: '100%',
+      backgroundColor: '#D93636',
+      padding: 15,
+      borderRadius: 9,
+      alignItems: 'center',
+      marginBottom: 10,
+    },
+
+    modalButtonText: {
+      color: '#FFFFFF',
+      fontSize: 14,
+      fontWeight: 'bold',
+    },
+
+    modalLaterButton: {
+      width: '100%',
+      padding: 13,
+      alignItems: 'center',
+    },
+
+    modalLaterText: {
+      color: colors.secondaryText,
+      fontWeight: 'bold',
+      fontSize: 13,
+    },
+
+    modalFooter: {
+      color: colors.secondaryText,
+      fontSize: 10,
+      textAlign: 'center',
+      marginTop: 8,
+      lineHeight: 15,
     },
   });

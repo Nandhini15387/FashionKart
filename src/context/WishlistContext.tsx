@@ -133,7 +133,11 @@ export function WishlistProvider({
           throw new Error(data.message || 'Unable to add product.');
         }
 
-        await refreshWishlist();
+        if (data.wishlist) {
+          setWishlist(data.wishlist.map(mapProduct));
+        } else {
+          await refreshWishlist();
+        }
       } else {
         setWishlist((previous) => {
           if (previous.some((item) => item.id === product.id)) {
@@ -145,6 +149,7 @@ export function WishlistProvider({
       }
     } catch (error) {
       console.log('Add Wishlist Error:', error);
+      throw error;
     }
   };
 
@@ -171,7 +176,10 @@ export function WishlistProvider({
           throw new Error(data.message || 'Unable to remove product.');
         }
 
-        await refreshWishlist();
+        // UPDATE THE SCREEN IMMEDIATELY AFTER SUCCESSFUL REMOVAL
+        setWishlist((previous) =>
+          previous.filter((item) => item.id !== id)
+        );
       } else {
         setWishlist((previous) =>
           previous.filter((item) => item.id !== id)
@@ -179,6 +187,7 @@ export function WishlistProvider({
       }
     } catch (error) {
       console.log('Remove Wishlist Error:', error);
+      throw error;
     }
   };
 

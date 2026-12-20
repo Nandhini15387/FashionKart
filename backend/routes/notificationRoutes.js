@@ -6,6 +6,7 @@ import authMiddleware from '../middleware/authMiddleware.js';
 import DeviceToken from '../models/DeviceToken.js';
 import Notification from '../models/Notification.js';
 import NotificationPreference from '../models/NotificationPreference.js';
+import WebPushSubscription from '../models/WebPushSubscription.js';
 
 import { sendPushNotification } from '../services/pushNotificationService.js';
 
@@ -23,6 +24,115 @@ const categories = [
   'promotion',
   'abandoned_cart',
 ];
+
+// Get VAPID public key for Chrome browser registration.
+router.get('/web-push/public-key', (req, res) => {
+  const publicKey = process.env.VAPID_PUBLIC_KEY;
+
+  if (!publicKey) {
+    return res.status(503).json({
+      success: false,
+      message: 'Browser notifications are not configured.',
+    });
+  }
+
+  return res.json({
+    success: true,
+    publicKey,
+  });
+});
+
+// Register a Chrome browser subscription.
+router.post('/web-push/subscribe', async (req, res) => {
+  try {
+    const { endpoint, keys } = req.body;
+
+    if (
+      typeof endpoint !== 'string' ||
+      !endpoint.startsWith('https://') ||
+      !keys ||
+      typeof keys.p256dh !== 'string' ||
+      typeof keys.auth !== 'string'
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid browser push subscription.',
+      });
+    }
+
+    const subscription = await WebPushSubscription.findOneAndUpdate(
+      { endpoint },
+      {
+        user: req.user.id,
+        endpoint,
+        keys: {
+          p256dh: keys.p256dh,
+          auth: keys.auth,
+        },
+        isActive: true,
+        lastUsedAt: new Date(),
+      },
+      {
+        upsert: true,
+        returnDocument: 'after',
+        runValidators: true,
+        setDefaultsOnInsert: true,
+      }
+    );
+
+    return res.json({
+      success: true,
+      message: 'Browser notifications enabled successfully.',
+      subscription: {
+        id: subscription._id,
+        isActive: subscription.isActive,
+      },
+    });
+  } catch (error) {
+    console.error('Browser subscription registration error:', error);
+
+    return res.status(500).json({
+      success: false,
+      message: 'Unable to register browser notifications.',
+    });
+  }
+});
+
+// Remove a Chrome browser subscription.
+router.delete('/web-push/unsubscribe', async (req, res) => {
+  try {
+    const { endpoint } = req.body;
+
+    if (!endpoint) {
+      return res.status(400).json({
+        success: false,
+        message: 'Browser subscription endpoint is required.',
+      });
+    }
+
+    await WebPushSubscription.findOneAndUpdate(
+      {
+        user: req.user.id,
+        endpoint,
+      },
+      {
+        isActive: false,
+      }
+    );
+
+    return res.json({
+      success: true,
+      message: 'Browser notifications disabled successfully.',
+    });
+  } catch (error) {
+    console.error('Browser subscription removal error:', error);
+
+    return res.status(500).json({
+      success: false,
+      message: 'Unable to disable browser notifications.',
+    });
+  }
+});
 
 // Register a mobile device.
 router.post('/register-device', async (req, res) => {
@@ -78,7 +188,7 @@ router.post('/register-device', async (req, res) => {
   }
 });
 
-// Remove or deactivate a device.
+// Remove or deactivate a mobile device.
 router.delete('/remove-device', async (req, res) => {
   try {
     const { expoPushToken } = req.body;
@@ -211,18 +321,25 @@ router.post('/broadcast', adminMiddleware, async (req, res) => {
       });
     }
 
-    // Find customers with at least one active device.
-    const userIds = await DeviceToken.distinct('user', {
-      isActive: true,
-    });
+    // Include customers with either mobile or browser subscriptions.
+    const [mobileUserIds, browserUserIds] = await Promise.all([
+      DeviceToken.distinct('user', { isActive: true }),
+      WebPushSubscription.distinct('user', { isActive: true }),
+    ]);
+
+    const userIds = [
+      ...new Set([
+        ...mobileUserIds.map((id) => id.toString()),
+        ...browserUserIds.map((id) => id.toString()),
+      ]),
+    ];
 
     let attempted = 0;
 
-    // Send individually so customer preferences are respected.
     for (const userId of userIds) {
       try {
         await sendPushNotification({
-          userId: userId.toString(),
+          userId,
           title: title.trim(),
           body: body.trim(),
           category: 'promotion',

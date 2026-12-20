@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   ScrollView,
   StyleSheet,
   Switch,
@@ -28,6 +29,8 @@ type PreferenceKey =
   | 'abandoned_cart';
 
 type Preferences = Record<PreferenceKey, boolean>;
+
+type BrowserPermission = 'unsupported' | 'default' | 'granted' | 'denied';
 
 const BRAND_COLOR = '#E91E63';
 
@@ -111,6 +114,25 @@ const parseResponse = async (response: Response) => {
   }
 };
 
+// CONVERT VAPID PUBLIC KEY FOR CHROME PUSH
+const urlBase64ToUint8Array = (base64String: string): Uint8Array => {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+
+  const base64 = (base64String + padding)
+    .replace(/-/g, '+')
+    .replace(/_/g, '/');
+
+  const rawData = window.atob(base64);
+
+  const outputArray = new Uint8Array(rawData.length);
+
+  for (let index = 0; index < rawData.length; index += 1) {
+    outputArray[index] = rawData.charCodeAt(index);
+  }
+
+  return outputArray;
+};
+
 export default function NotificationSettingsScreen() {
   const router = useRouter();
   const { theme } = useAppTheme();
@@ -125,6 +147,270 @@ export default function NotificationSettingsScreen() {
   const [savingKey, setSavingKey] =
     useState<PreferenceKey | null>(null);
 
+  // CHROME WEB PUSH STATES
+  const [browserPermission, setBrowserPermission] =
+    useState<BrowserPermission>('unsupported');
+
+  const [browserSubscribed, setBrowserSubscribed] = useState(false);
+
+  const [browserLoading, setBrowserLoading] = useState(false);
+
+  // CROSS-PLATFORM MESSAGE
+  const showMessage = (title: string, message: string) => {
+    if (Platform.OS === 'web') {
+      window.alert(`${title}\n\n${message}`);
+    } else {
+      Alert.alert(title, message);
+    }
+  };
+
+  // CHECK BROWSER NOTIFICATION SUPPORT
+  const checkBrowserNotificationStatus = useCallback(async () => {
+    if (Platform.OS !== 'web') {
+      return;
+    }
+
+    if (
+      !window.isSecureContext ||
+      !('Notification' in window) ||
+      !('serviceWorker' in navigator) ||
+      !('PushManager' in window)
+    ) {
+      setBrowserPermission('unsupported');
+      setBrowserSubscribed(false);
+      return;
+    }
+
+    setBrowserPermission(Notification.permission);
+
+    try {
+      const registration =
+        await navigator.serviceWorker.getRegistration('/sw.js');
+
+      if (registration) {
+        const subscription =
+          await registration.pushManager.getSubscription();
+
+        setBrowserSubscribed(!!subscription);
+      } else {
+        setBrowserSubscribed(false);
+      }
+    } catch (error) {
+      console.log('Browser notification status error:', error);
+      setBrowserSubscribed(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    checkBrowserNotificationStatus();
+  }, [checkBrowserNotificationStatus]);
+
+  // ENABLE CHROME BROWSER NOTIFICATIONS
+  const enableBrowserNotifications = async () => {
+    if (Platform.OS !== 'web' || browserLoading) {
+      return;
+    }
+
+    try {
+      setBrowserLoading(true);
+
+      if (
+        !window.isSecureContext ||
+        !('Notification' in window) ||
+        !('serviceWorker' in navigator) ||
+        !('PushManager' in window)
+      ) {
+        throw new Error(
+          'Your browser does not support Web Push notifications, or the website is not using a secure connection.'
+        );
+      }
+
+      const token = await getToken();
+
+      if (!token) {
+        throw new Error('Please log in again to enable notifications.');
+      }
+
+      let permission = Notification.permission;
+
+      if (permission === 'default') {
+        permission = await Notification.requestPermission();
+      }
+
+      setBrowserPermission(permission);
+
+      if (permission !== 'granted') {
+        throw new Error(
+          permission === 'denied'
+            ? 'Notifications are blocked in Chrome. Allow notifications for FashionKart in Chrome site settings, then try again.'
+            : 'Notification permission was not granted.'
+        );
+      }
+
+      // REGISTER SERVICE WORKER
+      const registration =
+        await navigator.serviceWorker.register('/sw.js');
+
+      await navigator.serviceWorker.ready;
+
+      // GET VAPID PUBLIC KEY FROM BACKEND
+      const keyResponse = await fetch(
+        `${API_URL}/api/notifications/web-push/public-key`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/json',
+          },
+        }
+      );
+
+      const keyData = await parseResponse(keyResponse);
+
+      if (!keyResponse.ok || !keyData.success || !keyData.publicKey) {
+        throw new Error(
+          keyData.message || 'Unable to retrieve the browser notification key.'
+        );
+      }
+
+      // CREATE OR REUSE BROWSER SUBSCRIPTION
+      let subscription =
+        await registration.pushManager.getSubscription();
+
+      if (!subscription) {
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(
+            keyData.publicKey
+          ) as BufferSource,
+        });
+      }
+
+      // SAVE SUBSCRIPTION IN BACKEND
+      const subscribeResponse = await fetch(
+        `${API_URL}/api/notifications/web-push/subscribe`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/json',
+          },
+          body: JSON.stringify(subscription.toJSON()),
+        }
+      );
+
+      const subscribeData = await parseResponse(subscribeResponse);
+
+      if (!subscribeResponse.ok || !subscribeData.success) {
+        throw new Error(
+          subscribeData.message ||
+            'Unable to save your browser notification subscription.'
+        );
+      }
+
+      setBrowserPermission('granted');
+      setBrowserSubscribed(true);
+
+      showMessage(
+        'Notifications Enabled!',
+        'FashionKart browser notifications are now enabled. You can receive order updates and other alerts in Chrome.'
+      );
+    } catch (error) {
+      console.log('Enable Browser Notifications Error:', error);
+
+      showMessage(
+        'Notification Setup Failed',
+        error instanceof Error
+          ? error.message
+          : 'Unable to enable browser notifications. Please try again.'
+      );
+
+      await checkBrowserNotificationStatus();
+    } finally {
+      setBrowserLoading(false);
+    }
+  };
+
+  // DISABLE CHROME BROWSER NOTIFICATIONS
+  const disableBrowserNotifications = async () => {
+    if (Platform.OS !== 'web' || browserLoading) {
+      return;
+    }
+
+    const confirmed = window.confirm(
+      'Are you sure you want to disable FashionKart browser notifications on this device?'
+    );
+
+    if (!confirmed) {
+      return;
+    }
+
+    try {
+      setBrowserLoading(true);
+
+      const token = await getToken();
+
+      if (!token) {
+        throw new Error('Please log in again.');
+      }
+
+      const registration =
+        await navigator.serviceWorker.getRegistration('/sw.js');
+
+      const subscription =
+        registration
+          ? await registration.pushManager.getSubscription()
+          : null;
+
+      if (subscription) {
+        const response = await fetch(
+          `${API_URL}/api/notifications/web-push/unsubscribe`,
+          {
+            method: 'DELETE',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+              Accept: 'application/json',
+            },
+            body: JSON.stringify({
+              endpoint: subscription.endpoint,
+            }),
+          }
+        );
+
+        const data = await parseResponse(response);
+
+        if (!response.ok || !data.success) {
+          throw new Error(
+            data.message || 'Unable to disable browser notifications.'
+          );
+        }
+
+        await subscription.unsubscribe();
+      }
+
+      setBrowserSubscribed(false);
+
+      showMessage(
+        'Notifications Disabled',
+        'FashionKart browser notifications have been disabled on this device.'
+      );
+    } catch (error) {
+      console.log('Disable Browser Notifications Error:', error);
+
+      showMessage(
+        'Unable to Disable',
+        error instanceof Error
+          ? error.message
+          : 'Please try again.'
+      );
+    } finally {
+      setBrowserLoading(false);
+      await checkBrowserNotificationStatus();
+    }
+  };
+
   // FETCH NOTIFICATION PREFERENCES
   const fetchPreferences = useCallback(async () => {
     try {
@@ -133,16 +419,24 @@ export default function NotificationSettingsScreen() {
       const token = await getToken();
 
       if (!token) {
-        Alert.alert(
-          'Login Required',
-          'Please log in to manage your notification settings.',
-          [
-            {
-              text: 'Login',
-              onPress: () => router.replace('/login'),
-            },
-          ]
-        );
+        if (Platform.OS === 'web') {
+          window.alert(
+            'Login Required\n\nPlease log in to manage your notification settings.'
+          );
+
+          router.replace('/login');
+        } else {
+          Alert.alert(
+            'Login Required',
+            'Please log in to manage your notification settings.',
+            [
+              {
+                text: 'Login',
+                onPress: () => router.replace('/login'),
+              },
+            ]
+          );
+        }
 
         return;
       }
@@ -174,7 +468,7 @@ export default function NotificationSettingsScreen() {
     } catch (error) {
       console.log('Fetch Notification Preferences Error:', error);
 
-      Alert.alert(
+      showMessage(
         'Error',
         error instanceof Error
           ? error.message
@@ -245,13 +539,12 @@ export default function NotificationSettingsScreen() {
     } catch (error) {
       console.log('Update Notification Preference Error:', error);
 
-      // RESTORE PREVIOUS VALUE IF UPDATE FAILS
       setPreferences((current) => ({
         ...current,
         [key]: previousValue,
       }));
 
-      Alert.alert(
+      showMessage(
         'Update Failed',
         error instanceof Error
           ? error.message
@@ -262,11 +555,19 @@ export default function NotificationSettingsScreen() {
     }
   };
 
+  const goBackSafely = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/');
+    }
+  };
+
   return (
     <SafeAreaView style={styles.container}>
       {/* HEADER */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()}>
+        <TouchableOpacity onPress={goBackSafely}>
           <Text style={styles.backButton}>← Back</Text>
         </TouchableOpacity>
 
@@ -310,6 +611,98 @@ export default function NotificationSettingsScreen() {
               </Text>
             </View>
           </View>
+
+          {/* CHROME BROWSER NOTIFICATIONS */}
+          {Platform.OS === 'web' && (
+            <View style={styles.browserCard}>
+              <Text style={styles.browserIcon}>🌐</Text>
+
+              <Text style={styles.browserTitle}>
+                Chrome Browser Notifications
+              </Text>
+
+              <Text style={styles.browserDescription}>
+                Receive FashionKart alerts on your laptop, even when
+                the website is not currently open.
+              </Text>
+
+              <View style={styles.browserStatus}>
+                <Text style={styles.browserStatusLabel}>
+                  Permission:
+                </Text>
+
+                <Text
+                  style={[
+                    styles.browserStatusValue,
+                    browserPermission === 'granted' &&
+                      styles.enabledText,
+                    browserPermission === 'denied' &&
+                      styles.disabledText,
+                  ]}
+                >
+                  {browserPermission === 'granted'
+                    ? 'Allowed'
+                    : browserPermission === 'denied'
+                      ? 'Blocked'
+                      : browserPermission === 'default'
+                        ? 'Not requested'
+                        : 'Not supported'}
+                </Text>
+              </View>
+
+              <View style={styles.browserStatus}>
+                <Text style={styles.browserStatusLabel}>
+                  Subscription:
+                </Text>
+
+                <Text
+                  style={[
+                    styles.browserStatusValue,
+                    browserSubscribed
+                      ? styles.enabledText
+                      : styles.disabledText,
+                  ]}
+                >
+                  {browserSubscribed ? 'Active' : 'Inactive'}
+                </Text>
+              </View>
+
+              {browserSubscribed ? (
+                <TouchableOpacity
+                  style={styles.disableBrowserButton}
+                  onPress={disableBrowserNotifications}
+                  disabled={browserLoading}
+                >
+                  {browserLoading ? (
+                    <ActivityIndicator color="#FFFFFF" />
+                  ) : (
+                    <Text style={styles.browserButtonText}>
+                      Disable Browser Notifications
+                    </Text>
+                  )}
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity
+                  style={styles.enableBrowserButton}
+                  onPress={enableBrowserNotifications}
+                  disabled={browserLoading}
+                >
+                  {browserLoading ? (
+                    <ActivityIndicator color="#FFFFFF" />
+                  ) : (
+                    <Text style={styles.browserButtonText}>
+                      Enable Browser Notifications
+                    </Text>
+                  )}
+                </TouchableOpacity>
+              )}
+
+              <Text style={styles.browserNote}>
+                You can enable or disable browser notifications
+                whenever you want.
+              </Text>
+            </View>
+          )}
 
           <Text style={styles.sectionTitle}>
             NOTIFICATION CATEGORIES
@@ -456,6 +849,89 @@ const createStyles = (colors: {
       color: colors.secondaryText,
       lineHeight: 19,
       marginTop: 5,
+    },
+
+    browserCard: {
+      backgroundColor: colors.card,
+      borderRadius: 14,
+      padding: 18,
+      marginTop: 20,
+      borderWidth: 1,
+      borderColor: colors.backgroundElement,
+    },
+
+    browserIcon: {
+      fontSize: 30,
+      marginBottom: 8,
+    },
+
+    browserTitle: {
+      fontSize: 17,
+      fontWeight: '800',
+      color: colors.text,
+    },
+
+    browserDescription: {
+      fontSize: 12,
+      color: colors.secondaryText,
+      lineHeight: 19,
+      marginTop: 7,
+    },
+
+    browserStatus: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginTop: 13,
+    },
+
+    browserStatusLabel: {
+      fontSize: 13,
+      color: colors.secondaryText,
+    },
+
+    browserStatusValue: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.text,
+    },
+
+    enabledText: {
+      color: '#159447',
+    },
+
+    disabledText: {
+      color: '#D64545',
+    },
+
+    enableBrowserButton: {
+      backgroundColor: BRAND_COLOR,
+      padding: 13,
+      borderRadius: 9,
+      alignItems: 'center',
+      marginTop: 20,
+    },
+
+    disableBrowserButton: {
+      backgroundColor: '#D64545',
+      padding: 13,
+      borderRadius: 9,
+      alignItems: 'center',
+      marginTop: 20,
+    },
+
+    browserButtonText: {
+      color: '#FFFFFF',
+      fontSize: 13,
+      fontWeight: '800',
+    },
+
+    browserNote: {
+      color: colors.secondaryText,
+      fontSize: 11,
+      textAlign: 'center',
+      marginTop: 12,
+      lineHeight: 17,
     },
 
     sectionTitle: {

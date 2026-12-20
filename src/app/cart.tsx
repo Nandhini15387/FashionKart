@@ -30,6 +30,14 @@ export default function CartScreen() {
     removeSavedItem,
   } = useCart();
 
+  const goBackSafely = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/');
+    }
+  };
+
   const total = cart.reduce(
     (sum, item) => sum + item.price * item.quantity,
     0
@@ -38,7 +46,7 @@ export default function CartScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()}>
+        <TouchableOpacity onPress={goBackSafely}>
           <Text style={styles.backButton}>‹</Text>
         </TouchableOpacity>
 

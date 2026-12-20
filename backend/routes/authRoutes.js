@@ -68,9 +68,17 @@ router.post('/register', async (req, res) => {
       password: hashedPassword,
     });
 
-    res.status(201).json({
+    // Generate JWT token immediately after registration
+    const token = jwt.sign(
+      { id: newUser._id },
+      process.env.JWT_SECRET,
+      { expiresIn: '7d' }
+    );
+
+    return res.status(201).json({
       success: true,
       message: 'Registration successful!',
+      token,
       user: {
         id: newUser._id,
         name: newUser.name,
@@ -82,7 +90,7 @@ router.post('/register', async (req, res) => {
   } catch (error) {
     console.error('Registration Error:', error.message);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       message: 'Server error during registration.',
     });
@@ -102,7 +110,6 @@ router.post('/login', async (req, res) => {
       });
     }
 
-    // Find user and include hidden password field
     const user = await User.findOne({
       email: email.toLowerCase().trim(),
     }).select('+password');
@@ -114,7 +121,6 @@ router.post('/login', async (req, res) => {
       });
     }
 
-    // Compare entered password with hashed password
     const isPasswordCorrect = await bcrypt.compare(
       password,
       user.password
@@ -127,19 +133,16 @@ router.post('/login', async (req, res) => {
       });
     }
 
-    // Generate JWT token
     const token = jwt.sign(
       { id: user._id },
       process.env.JWT_SECRET,
       { expiresIn: '7d' }
     );
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       message: 'Login successful!',
-
       token,
-
       user: {
         id: user._id,
         name: user.name,
@@ -151,7 +154,7 @@ router.post('/login', async (req, res) => {
   } catch (error) {
     console.error('Login Error:', error.message);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       message: 'Server error during login.',
     });

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -44,7 +45,14 @@ const emptyForm = {
   isDefault: false,
 };
 
-// SAFE JSON RESPONSE PARSER
+const showMessage = (title: string, message: string) => {
+  if (Platform.OS === 'web') {
+    window.alert(`${title}\n\n${message}`);
+  } else {
+    Alert.alert(title, message);
+  }
+};
+
 const parseResponse = async (response: Response) => {
   const responseText = await response.text();
 
@@ -70,13 +78,12 @@ export default function AddressesScreen() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  // FETCH SAVED ADDRESSES
   const fetchAddresses = useCallback(async () => {
     try {
       const token = await getToken();
 
       if (!token) {
-        Alert.alert(
+        showMessage(
           'Login Required',
           'Please log in to manage addresses.'
         );
@@ -95,16 +102,14 @@ export default function AddressesScreen() {
       const data = await parseResponse(response);
 
       if (!response.ok) {
-        throw new Error(
-          data.message || 'Unable to load addresses.'
-        );
+        throw new Error(data.message || 'Unable to load addresses.');
       }
 
       setAddresses(data.addresses || []);
     } catch (error) {
       console.log('Fetch Addresses Error:', error);
 
-      Alert.alert(
+      showMessage(
         'Error',
         error instanceof Error
           ? error.message
@@ -119,7 +124,6 @@ export default function AddressesScreen() {
     fetchAddresses();
   }, [fetchAddresses]);
 
-  // UPDATE FORM FIELDS
   const updateField = (
     key: string,
     value: string | boolean
@@ -130,14 +134,12 @@ export default function AddressesScreen() {
     }));
   };
 
-  // OPEN ADD ADDRESS FORM
   const openAddForm = () => {
     setForm(emptyForm);
     setEditingId(null);
     setShowForm(true);
   };
 
-  // OPEN EDIT ADDRESS FORM
   const openEditForm = (address: Address) => {
     setForm({
       fullName: address.fullName,
@@ -168,29 +170,26 @@ export default function AddressesScreen() {
       !form.state.trim() ||
       !form.pincode.trim()
     ) {
-      Alert.alert(
+      showMessage(
         'Missing Details',
         'Please fill in all address fields.'
       );
-
       return;
     }
 
     if (!/^\d{10}$/.test(form.mobile.trim())) {
-      Alert.alert(
+      showMessage(
         'Invalid Mobile',
         'Enter a valid 10-digit mobile number.'
       );
-
       return;
     }
 
     if (!/^\d{6}$/.test(form.pincode.trim())) {
-      Alert.alert(
+      showMessage(
         'Invalid PIN Code',
         'Enter a valid 6-digit PIN code.'
       );
-
       return;
     }
 
@@ -200,7 +199,7 @@ export default function AddressesScreen() {
       const token = await getToken();
 
       if (!token) {
-        Alert.alert(
+        showMessage(
           'Login Required',
           'Please log in again.'
         );
@@ -231,20 +230,20 @@ export default function AddressesScreen() {
         );
       }
 
-      Alert.alert(
-        'Success',
-        data.message || 'Address saved successfully.'
-      );
-
       setShowForm(false);
       setEditingId(null);
       setForm(emptyForm);
 
       await fetchAddresses();
+
+      showMessage(
+        'Success',
+        data.message || 'Address saved successfully.'
+      );
     } catch (error) {
       console.log('Save Address Error:', error);
 
-      Alert.alert(
+      showMessage(
         'Error',
         error instanceof Error
           ? error.message
@@ -256,70 +255,82 @@ export default function AddressesScreen() {
   };
 
   // DELETE ADDRESS
-  const deleteAddress = (id: string) => {
-    Alert.alert(
-      'Delete Address',
-      'Are you sure you want to delete this address?',
-      [
-        {
-          text: 'Cancel',
-          style: 'cancel',
-        },
-        {
-          text: 'Delete',
-          style: 'destructive',
-
-          onPress: async () => {
-            try {
-              const token = await getToken();
-
-              if (!token) {
-                router.replace('/login');
-                return;
-              }
-
-              const response = await fetch(
-                `${API_URL}/api/addresses/${id}`,
+  const deleteAddress = async (id: string) => {
+    const confirmed =
+      Platform.OS === 'web'
+        ? window.confirm(
+            'Are you sure you want to delete this address?'
+          )
+        : await new Promise<boolean>((resolve) => {
+            Alert.alert(
+              'Delete Address',
+              'Are you sure you want to delete this address?',
+              [
                 {
-                  method: 'DELETE',
-                  headers: {
-                    Authorization: `Bearer ${token}`,
-                    Accept: 'application/json',
-                  },
-                }
-              );
-
-              const data = await parseResponse(response);
-
-              if (!response.ok) {
-                throw new Error(
-                  data.message || 'Unable to delete address.'
-                );
+                  text: 'Cancel',
+                  style: 'cancel',
+                  onPress: () => resolve(false),
+                },
+                {
+                  text: 'Delete',
+                  style: 'destructive',
+                  onPress: () => resolve(true),
+                },
+              ],
+              {
+                cancelable: true,
+                onDismiss: () => resolve(false),
               }
+            );
+          });
 
-              Alert.alert(
-                'Success',
-                data.message || 'Address deleted successfully.'
-              );
+    if (!confirmed) return;
 
-              await fetchAddresses();
-            } catch (error) {
-              console.log('Delete Address Error:', error);
+    try {
+      const token = await getToken();
 
-              Alert.alert(
-                'Error',
-                error instanceof Error
-                  ? error.message
-                  : 'Unable to delete address.'
-              );
-            }
+      if (!token) {
+        router.replace('/login');
+        return;
+      }
+
+      const response = await fetch(
+        `${API_URL}/api/addresses/${id}`,
+        {
+          method: 'DELETE',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/json',
           },
-        },
-      ]
-    );
+        }
+      );
+
+      const data = await parseResponse(response);
+
+      if (!response.ok) {
+        throw new Error(
+          data.message || 'Unable to delete address.'
+        );
+      }
+
+      await fetchAddresses();
+
+      showMessage(
+        'Success',
+        data.message || 'Address deleted successfully.'
+      );
+    } catch (error) {
+      console.log('Delete Address Error:', error);
+
+      showMessage(
+        'Error',
+        error instanceof Error
+          ? error.message
+          : 'Unable to delete address.'
+      );
+    }
   };
 
-  // REUSABLE INPUT COMPONENT
   const renderInput = (
     label: string,
     key: keyof typeof emptyForm,
@@ -345,9 +356,16 @@ export default function AddressesScreen() {
 
   return (
     <SafeAreaView style={styles.container}>
-      {/* HEADER */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()}>
+        <TouchableOpacity
+          onPress={() => {
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.replace('/');
+            }
+          }}
+        >
           <Text style={styles.backButton}>‹</Text>
         </TouchableOpacity>
 
@@ -457,7 +475,6 @@ export default function AddressesScreen() {
             </>
           )}
 
-          {/* ADD / EDIT ADDRESS FORM */}
           {showForm && (
             <View style={styles.formCard}>
               <Text style={styles.formTitle}>
@@ -562,7 +579,10 @@ export default function AddressesScreen() {
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={styles.saveButton}
+                style={[
+                  styles.saveButton,
+                  saving && styles.disabledButton,
+                ]}
                 onPress={saveAddress}
                 disabled={saving}
               >
@@ -581,6 +601,7 @@ export default function AddressesScreen() {
 
               <TouchableOpacity
                 style={styles.cancelButton}
+                disabled={saving}
                 onPress={() => {
                   setShowForm(false);
                   setEditingId(null);
@@ -858,6 +879,10 @@ const createStyles = (colors: any) =>
       padding: 16,
       borderRadius: 7,
       alignItems: 'center',
+    },
+
+    disabledButton: {
+      opacity: 0.6,
     },
 
     saveButtonText: {

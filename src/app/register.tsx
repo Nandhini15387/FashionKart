@@ -14,10 +14,12 @@ import {
   View,
 } from 'react-native';
 
+import * as Device from 'expo-device';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAppTheme } from '@/context/ThemeContext';
-import { API_URL } from '../services/api';
+import { API_URL, saveToken } from '../services/api';
+import { registerForPushNotificationsAsync } from '../services/notifications';
 
 export default function RegisterScreen() {
   const router = useRouter();
@@ -34,6 +36,81 @@ export default function RegisterScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
 
+  // CROSS-PLATFORM MESSAGE
+  const showMessage = (title: string, message: string) => {
+    if (Platform.OS === 'web') {
+      window.alert(`${title}\n\n${message}`);
+    } else {
+      Alert.alert(title, message);
+    }
+  };
+
+  // REGISTER MOBILE DEVICE FOR PUSH NOTIFICATIONS
+  const registerDeviceForNotifications = async (token: string) => {
+    try {
+      if (Platform.OS !== 'android' && Platform.OS !== 'ios') {
+        return;
+      }
+
+      const pushToken = await registerForPushNotificationsAsync();
+
+      if (!pushToken) {
+        console.log(
+          'Push notification registration skipped: No Expo push token available.'
+        );
+        return;
+      }
+
+      const response = await fetch(
+        `${API_URL}/api/notifications/register-device`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            expoPushToken: pushToken,
+            platform: Platform.OS,
+            deviceName:
+              Device.deviceName ||
+              Device.modelName ||
+              'Mobile Device',
+          }),
+        }
+      );
+
+      const responseText = await response.text();
+
+      let data;
+
+      try {
+        data = JSON.parse(responseText);
+      } catch {
+        throw new Error(
+          `Invalid server response: ${responseText.slice(0, 150)}`
+        );
+      }
+
+      if (response.ok && data.success) {
+        console.log(
+          'Push notification device registered successfully.'
+        );
+      } else {
+        console.log(
+          'Device registration failed:',
+          data.message
+        );
+      }
+    } catch (error) {
+      console.log(
+        'Push notification registration error:',
+        error
+      );
+    }
+  };
+
+  // REGISTER ACCOUNT
   const handleRegister = async () => {
     if (
       !name.trim() ||
@@ -42,35 +119,41 @@ export default function RegisterScreen() {
       !password ||
       !confirmPassword
     ) {
-      Alert.alert('Missing Details', 'Please fill in all the fields.');
+      showMessage(
+        'Missing Details',
+        'Please fill in all the fields.'
+      );
       return;
     }
 
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      Alert.alert('Invalid Email', 'Please enter a valid email address.');
+      showMessage(
+        'Invalid Email',
+        'Please enter a valid email address.'
+      );
       return;
     }
 
     if (!/^\d{10}$/.test(mobile.trim())) {
-      Alert.alert(
+      showMessage(
         'Invalid Mobile Number',
-        'Please enter a valid 10-digit mobile number.',
+        'Please enter a valid 10-digit mobile number.'
       );
       return;
     }
 
     if (password.length < 8) {
-      Alert.alert(
+      showMessage(
         'Weak Password',
-        'Password must contain at least 8 characters.',
+        'Password must contain at least 8 characters.'
       );
       return;
     }
 
     if (password !== confirmPassword) {
-      Alert.alert(
+      showMessage(
         'Password Mismatch',
-        'Password and Confirm Password do not match.',
+        'Password and Confirm Password do not match.'
       );
       return;
     }
@@ -78,30 +161,72 @@ export default function RegisterScreen() {
     try {
       setLoading(true);
 
-      const response = await fetch(`${API_URL}/api/auth/register`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          name: name.trim(),
-          email: email.trim().toLowerCase(),
-          mobile: mobile.trim(),
-          password,
-          confirmPassword,
-        }),
-      });
+      const response = await fetch(
+        `${API_URL}/api/auth/register`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            name: name.trim(),
+            email: email.trim().toLowerCase(),
+            mobile: mobile.trim(),
+            password,
+            confirmPassword,
+          }),
+        }
+      );
 
-      const data = await response.json();
+      const responseText = await response.text();
+
+      let data;
+
+      try {
+        data = JSON.parse(responseText);
+      } catch {
+        throw new Error(
+          'Invalid response from FashionKart server. Please try again.'
+        );
+      }
 
       if (!response.ok) {
-        Alert.alert(
+        showMessage(
           'Registration Failed',
-          data.message || 'Unable to create your account.',
+          data.message || 'Unable to create your account.'
         );
         return;
       }
 
+      // VERIFY JWT TOKEN
+      if (!data.token) {
+        throw new Error(
+          'Account created, but authentication token was not received. Please log in.'
+        );
+      }
+
+      // SAVE AUTHENTICATION TOKEN
+      await saveToken(data.token);
+
+      console.log(
+        'New user authentication token saved successfully.'
+      );
+
+      // REGISTER MOBILE DEVICE
+      await registerDeviceForNotifications(data.token);
+
+      // WEB: REDIRECT TO LOGIN
+      if (Platform.OS === 'web') {
+        window.alert(
+          'Registration Successful!\n\nYour FashionKart account has been created successfully.'
+        );
+
+        router.replace('/login');
+        return;
+      }
+
+      // ANDROID / IOS: KEEP NATIVE ALERT
       Alert.alert(
         'Registration Successful',
         'Your FashionKart account has been created successfully!',
@@ -110,12 +235,17 @@ export default function RegisterScreen() {
             text: 'Go to Login',
             onPress: () => router.replace('/login'),
           },
-        ],
+        ]
       );
+
     } catch (error) {
-      Alert.alert(
-        'Connection Error',
-        'Unable to connect to FashionKart server. Please check your internet connection and try again.',
+      console.log('Registration Error:', error);
+
+      showMessage(
+        'Registration Error',
+        error instanceof Error
+          ? error.message
+          : 'Unable to complete registration. Please try again.'
       );
     } finally {
       setLoading(false);
@@ -220,7 +350,10 @@ export default function RegisterScreen() {
             />
 
             <TouchableOpacity
-              style={styles.registerButton}
+              style={[
+                styles.registerButton,
+                loading && styles.disabledButton,
+              ]}
               onPress={handleRegister}
               activeOpacity={0.8}
               disabled={loading}
@@ -366,6 +499,10 @@ const createStyles = (colors: any) =>
       justifyContent: 'center',
       alignItems: 'center',
       marginTop: 28,
+    },
+
+    disabledButton: {
+      opacity: 0.6,
     },
 
     registerButtonText: {

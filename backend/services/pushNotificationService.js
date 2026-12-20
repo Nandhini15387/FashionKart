@@ -1,6 +1,12 @@
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const webPush = require('web-push');
+
 import DeviceToken from '../models/DeviceToken.js';
 import Notification from '../models/Notification.js';
 import NotificationPreference from '../models/NotificationPreference.js';
+import WebPushSubscription from '../models/WebPushSubscription.js';
 
 const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
 const EXPO_RECEIPTS_URL = 'https://exp.host/--/api/v2/push/getReceipts';
@@ -9,7 +15,33 @@ const RECEIPT_CHECK_DELAY = 15 * 60 * 1000;
 const RECEIPT_CHECK_INTERVAL = 5 * 60 * 1000;
 
 let receiptTimer = null;
+let webPushConfigured = false;
 
+// Configure Chrome Web Push.
+const configureWebPush = () => {
+  if (webPushConfigured) {
+    return true;
+  }
+
+  const publicKey = process.env.VAPID_PUBLIC_KEY;
+  const privateKey = process.env.VAPID_PRIVATE_KEY;
+  const subject = process.env.VAPID_SUBJECT;
+
+  if (!publicKey || !privateKey || !subject) {
+    return false;
+  }
+
+  try {
+    webPush.setVapidDetails(subject, publicKey, privateKey);
+    webPushConfigured = true;
+    return true;
+  } catch (error) {
+    console.error('Web Push configuration error:', error);
+    return false;
+  }
+};
+
+// Send notifications to Android, iOS and Chrome.
 export const sendPushNotification = async ({
   userId,
   title,
@@ -20,13 +52,17 @@ export const sendPushNotification = async ({
   let notification;
 
   try {
+    // Check notification preferences.
     const preferences = await NotificationPreference.findOne({
       user: userId,
     });
 
     if (
       preferences &&
-      Object.prototype.hasOwnProperty.call(preferences.toObject(), category) &&
+      Object.prototype.hasOwnProperty.call(
+        preferences.toObject(),
+        category
+      ) &&
       preferences[category] === false
     ) {
       return {
@@ -36,12 +72,23 @@ export const sendPushNotification = async ({
       };
     }
 
-    const devices = await DeviceToken.find({
-      user: userId,
-      isActive: true,
-    });
+    // Find active mobile devices and browser subscriptions.
+    const [devices, browserSubscriptions] = await Promise.all([
+      DeviceToken.find({
+        user: userId,
+        isActive: true,
+      }),
 
-    if (devices.length === 0) {
+      WebPushSubscription.find({
+        user: userId,
+        isActive: true,
+      }),
+    ]);
+
+    if (
+      devices.length === 0 &&
+      browserSubscriptions.length === 0
+    ) {
       return {
         success: false,
         message: 'No active push notification devices found.',
@@ -57,73 +104,93 @@ export const sendPushNotification = async ({
       status: 'queued',
     });
 
-    const messages = devices.map((device) => ({
-      to: device.expoPushToken,
-      sound: 'default',
-      title,
-      body,
-      data,
-      priority: 'high',
-      channelId: 'default',
-    }));
+    let expoSuccessful = 0;
+    let expoFailed = 0;
+    let webSuccessful = 0;
+    let webFailed = 0;
 
-    const response = await fetch(EXPO_PUSH_URL, {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        'Accept-Encoding': 'gzip, deflate',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(messages),
-    });
-
-    if (!response.ok) {
-      throw new Error(`Expo Push API returned HTTP ${response.status}.`);
-    }
-
-    const result = await response.json();
-
-    if (result.errors?.length) {
-      throw new Error(
-        result.errors.map((item) => item.message).join(', ')
-      );
-    }
-
-    const tickets = Array.isArray(result.data)
-      ? result.data
-      : [result.data];
-
-    let successful = 0;
-    let failed = 0;
+    const errors = [];
     const invalidTokenIds = [];
 
-    for (let index = 0; index < tickets.length; index += 1) {
-      const ticket = tickets[index];
-      const device = devices[index];
+    // -------------------------------------------------
+    // 1. ANDROID AND IOS EXPO NOTIFICATIONS
+    // -------------------------------------------------
 
-      if (ticket?.status === 'ok' && ticket.id) {
-        successful += 1;
+    if (devices.length > 0) {
+      try {
+        const messages = devices.map((device) => ({
+          to: device.expoPushToken,
+          sound: 'default',
+          title,
+          body,
+          data,
+          priority: 'high',
+          channelId: 'default',
+        }));
 
-        notification.expoReceipts.push({
-          ticketId: ticket.id,
-          deviceToken: device._id,
-          status: 'pending',
+        const response = await fetch(EXPO_PUSH_URL, {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Accept-Encoding': 'gzip, deflate',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(messages),
         });
 
-        if (!notification.expoTicketId) {
-          notification.expoTicketId = ticket.id;
+        if (!response.ok) {
+          throw new Error(
+            `Expo Push API returned HTTP ${response.status}.`
+          );
         }
-      } else {
-        failed += 1;
 
-        const errorCode = ticket?.details?.error;
+        const result = await response.json();
 
-        if (errorCode === 'DeviceNotRegistered') {
-          invalidTokenIds.push(device._id);
+        if (result.errors?.length) {
+          throw new Error(
+            result.errors.map((item) => item.message).join(', ')
+          );
         }
+
+        const tickets = Array.isArray(result.data)
+          ? result.data
+          : [result.data];
+
+        for (let index = 0; index < tickets.length; index += 1) {
+          const ticket = tickets[index];
+          const device = devices[index];
+
+          if (ticket?.status === 'ok' && ticket.id) {
+            expoSuccessful += 1;
+
+            notification.expoReceipts.push({
+              ticketId: ticket.id,
+              deviceToken: device._id,
+              status: 'pending',
+            });
+
+            if (!notification.expoTicketId) {
+              notification.expoTicketId = ticket.id;
+            }
+          } else {
+            expoFailed += 1;
+
+            const errorCode = ticket?.details?.error;
+
+            if (errorCode === 'DeviceNotRegistered') {
+              invalidTokenIds.push(device._id);
+            }
+          }
+        }
+      } catch (error) {
+        expoFailed += devices.length;
+        errors.push(`Expo: ${error.message}`);
+
+        console.error('Expo notification sending error:', error);
       }
     }
 
+    // Deactivate invalid Expo tokens.
     if (invalidTokenIds.length > 0) {
       await DeviceToken.updateMany(
         { _id: { $in: invalidTokenIds } },
@@ -131,21 +198,90 @@ export const sendPushNotification = async ({
       );
     }
 
-    notification.status = successful > 0 ? 'sent' : 'failed';
+    // -------------------------------------------------
+    // 2. CHROME WEB PUSH NOTIFICATIONS
+    // -------------------------------------------------
 
-    notification.sentAt = successful > 0 ? new Date() : null;
+    if (browserSubscriptions.length > 0) {
+      if (!configureWebPush()) {
+        webFailed = browserSubscriptions.length;
+        errors.push('Chrome Web Push is not configured.');
+      } else {
+        const results = await Promise.allSettled(
+          browserSubscriptions.map(async (subscription) => {
+            const payload = JSON.stringify({
+              title,
+              body,
+              data,
+              tag: `fashionkart-${notification._id}`,
+            });
 
-    if (failed > 0) {
+            try {
+              await webPush.sendNotification(
+                {
+                  endpoint: subscription.endpoint,
+                  keys: subscription.keys,
+                },
+                payload
+              );
+
+              subscription.lastUsedAt = new Date();
+              await subscription.save();
+
+              return true;
+            } catch (error) {
+              // 404 and 410 mean the browser subscription expired.
+              if (error.statusCode === 404 || error.statusCode === 410) {
+                await WebPushSubscription.updateOne(
+                  { _id: subscription._id },
+                  { $set: { isActive: false } }
+                );
+              }
+
+              throw error;
+            }
+          })
+        );
+
+        for (const result of results) {
+          if (result.status === 'fulfilled') {
+            webSuccessful += 1;
+          } else {
+            webFailed += 1;
+            errors.push(`Chrome: ${result.reason?.message || 'Delivery failed.'}`);
+          }
+        }
+      }
+    }
+
+    // -------------------------------------------------
+    // 3. SAVE COMBINED NOTIFICATION STATUS
+    // -------------------------------------------------
+
+    const totalSuccessful = expoSuccessful + webSuccessful;
+    const totalFailed = expoFailed + webFailed;
+
+    notification.status =
+      totalSuccessful > 0 ? 'sent' : 'failed';
+
+    notification.sentAt =
+      totalSuccessful > 0 ? new Date() : null;
+
+    if (errors.length > 0) {
+      notification.errorMessage = errors.join(' | ');
+    } else if (totalFailed > 0) {
       notification.errorMessage =
-        `${failed} device notification(s) failed during sending.`;
+        `${totalFailed} notification delivery attempt(s) failed.`;
     }
 
     await notification.save();
 
     return {
-      success: successful > 0,
-      sent: successful,
-      failed,
+      success: totalSuccessful > 0,
+      expoSent: expoSuccessful,
+      expoFailed,
+      webSent: webSuccessful,
+      webFailed,
       message: 'Notification sending process completed.',
     };
   } catch (error) {
@@ -164,7 +300,10 @@ export const sendPushNotification = async ({
   }
 };
 
-// Check Expo delivery receipts.
+// -------------------------------------------------
+// CHECK EXPO DELIVERY RECEIPTS
+// -------------------------------------------------
+
 export const checkExpoPushReceipts = async () => {
   try {
     const eligibleTime = new Date(

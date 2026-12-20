@@ -8,6 +8,7 @@ import {
 
 import * as Notifications from 'expo-notifications';
 import { useEffect } from 'react';
+import { Platform } from 'react-native';
 
 import { CartProvider } from '@/context/CartContext';
 import {
@@ -20,7 +21,12 @@ function NotificationNavigation() {
   const router = useRouter();
 
   useEffect(() => {
-    const handleNotificationResponse = (
+  // Do not execute native notification APIs on web.
+  if (Platform.OS === 'web') {
+    return;
+  }
+
+  const handleNotificationResponse = (
       response: Notifications.NotificationResponse
     ) => {
       const data =

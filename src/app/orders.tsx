@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -48,6 +49,15 @@ const parseResponse = async (response: Response) => {
     throw new Error(
       `Invalid server response. Check API endpoint. Response: ${responseText.slice(0, 150)}`
     );
+  }
+};
+
+// CROSS-PLATFORM MESSAGE
+const showMessage = (title: string, message: string) => {
+  if (Platform.OS === 'web') {
+    window.alert(`${title}\n\n${message}`);
+  } else {
+    Alert.alert(title, message);
   }
 };
 
@@ -134,7 +144,7 @@ export default function OrdersScreen() {
     } catch (error) {
       console.log('Orders Error:', error);
 
-      Alert.alert(
+      showMessage(
         'Error',
         error instanceof Error
           ? error.message
@@ -145,7 +155,7 @@ export default function OrdersScreen() {
     }
   };
 
-  // DOWNLOAD AND SHARE PDF INVOICE
+  // DOWNLOAD PDF INVOICE
   const downloadInvoice = async (orderId: string) => {
     try {
       setDownloadingInvoiceId(orderId);
@@ -159,6 +169,73 @@ export default function OrdersScreen() {
 
       const fileName = `FashionKart-Invoice-${orderId}.pdf`;
 
+      // WEB: DOWNLOAD PDF DIRECTLY THROUGH THE BROWSER
+      if (Platform.OS === 'web') {
+        const response = await fetch(
+          `${API_URL}/api/orders/${orderId}/invoice`,
+          {
+            method: 'GET',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              Accept: 'application/pdf',
+            },
+          }
+        );
+
+        if (!response.ok) {
+          let errorMessage = 'Unable to download the invoice.';
+
+          try {
+            const errorData = await response.json();
+            errorMessage = errorData.message || errorMessage;
+          } catch {
+            // Keep the default error message.
+          }
+
+          throw new Error(errorMessage);
+        }
+
+        const blob = await response.blob();
+
+        if (!blob.size) {
+          throw new Error('The downloaded invoice is empty.');
+        }
+
+        const pdfHeader = await blob.slice(0, 5).text();
+
+        if (pdfHeader !== '%PDF-') {
+          throw new Error(
+            'The downloaded file is not a valid PDF.'
+          );
+        }
+
+        const objectUrl = window.URL.createObjectURL(blob);
+
+        const link = document.createElement('a');
+
+        link.href = objectUrl;
+        link.download = fileName;
+        link.style.display = 'none';
+
+        document.body.appendChild(link);
+
+        link.click();
+
+        document.body.removeChild(link);
+
+        window.setTimeout(() => {
+          window.URL.revokeObjectURL(objectUrl);
+        }, 1000);
+
+        showMessage(
+          'Invoice Downloaded',
+          'Your FashionKart invoice has been downloaded. Check your Downloads folder.'
+        );
+
+        return;
+      }
+
+      // ANDROID / IOS: KEEP NATIVE DOWNLOAD AND SHARE
       const directory =
         FileSystem.cacheDirectory || FileSystem.documentDirectory;
 
@@ -229,7 +306,7 @@ export default function OrdersScreen() {
     } catch (error: any) {
       console.log('Invoice Download Error:', error);
 
-      Alert.alert(
+      showMessage(
         'Invoice Download Failed',
         error.message || 'Unable to download your invoice.'
       );
@@ -304,6 +381,29 @@ export default function OrdersScreen() {
         }
       }
 
+      // WEB: USE BROWSER CONFIRMATION
+      if (Platform.OS === 'web') {
+        if (addedCount > 0) {
+          const goToCart = window.confirm(
+            `Reorder Successful!\n\n${message}\n\nWould you like to go to your cart now?`
+          );
+
+          if (goToCart) {
+            router.push('/cart');
+          }
+        } else {
+          showMessage(
+            'No Items Added',
+            skippedCount > 0
+              ? message
+              : 'No products from this order could be added to your cart.'
+          );
+        }
+
+        return;
+      }
+
+      // ANDROID / IOS: KEEP NATIVE ALERT
       if (addedCount > 0) {
         Alert.alert(
           'Reorder Successful',
@@ -331,7 +431,7 @@ export default function OrdersScreen() {
     } catch (error: any) {
       console.log('Reorder Error:', error);
 
-      Alert.alert(
+      showMessage(
         'Reorder Failed',
         error.message || 'Unable to reorder this order. Please try again.'
       );
@@ -379,6 +479,60 @@ export default function OrdersScreen() {
 
   // CANCEL ORDER
   const cancelOrder = (orderId: string) => {
+    const performCancellation = async () => {
+      try {
+        const token = await getToken();
+
+        if (!token) {
+          router.replace('/login');
+          return;
+        }
+
+        const response = await fetch(
+          `${API_URL}/api/orders/cancel/${orderId}`,
+          {
+            method: 'PUT',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              Accept: 'application/json',
+            },
+          }
+        );
+
+        const data = await parseResponse(response);
+
+        if (!response.ok) {
+          throw new Error(
+            data.message || 'Unable to cancel order.'
+          );
+        }
+
+        await fetchOrders();
+
+        showMessage(
+          'Success',
+          'Your order has been cancelled successfully.'
+        );
+      } catch (error: any) {
+        showMessage(
+          'Cancellation Failed',
+          error.message || 'Something went wrong.'
+        );
+      }
+    };
+
+    if (Platform.OS === 'web') {
+      const confirmed = window.confirm(
+        'Are you sure you want to cancel this order?'
+      );
+
+      if (confirmed) {
+        performCancellation();
+      }
+
+      return;
+    }
+
     Alert.alert(
       'Cancel Order',
       'Are you sure you want to cancel this order?',
@@ -390,48 +544,7 @@ export default function OrdersScreen() {
         {
           text: 'Yes, Cancel',
           style: 'destructive',
-
-          onPress: async () => {
-            try {
-              const token = await getToken();
-
-              if (!token) {
-                router.replace('/login');
-                return;
-              }
-
-              const response = await fetch(
-                `${API_URL}/api/orders/cancel/${orderId}`,
-                {
-                  method: 'PUT',
-                  headers: {
-                    Authorization: `Bearer ${token}`,
-                    Accept: 'application/json',
-                  },
-                }
-              );
-
-              const data = await parseResponse(response);
-
-              if (!response.ok) {
-                throw new Error(
-                  data.message || 'Unable to cancel order.'
-                );
-              }
-
-              await fetchOrders();
-
-              Alert.alert(
-                'Success',
-                'Your order has been cancelled successfully.'
-              );
-            } catch (error: any) {
-              Alert.alert(
-                'Cancellation Failed',
-                error.message || 'Something went wrong.'
-              );
-            }
-          },
+          onPress: performCancellation,
         },
       ]
     );

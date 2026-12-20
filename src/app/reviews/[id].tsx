@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
 
 import {
-    ActivityIndicator,
-    Alert,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View,
+  ActivityIndicator,
+  Alert,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from 'react-native';
 
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -30,13 +31,24 @@ export default function ReviewsScreen() {
 
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const [editingReviewId, setEditingReviewId] = useState('');
 
+  // Cross-platform message handling
+  const showMessage = (title: string, message: string) => {
+    if (Platform.OS === 'web') {
+      window.alert(`${title}\n\n${message}`);
+    } else {
+      Alert.alert(title, message);
+    }
+  };
+
+  // Fetch reviews
   const fetchReviews = async () => {
     try {
       const response = await fetch(
-        `${API_URL}/reviews/product/${id}`
+        `${API_URL}/api/reviews/product/${id}`
       );
 
       const data = await response.json();
@@ -50,7 +62,10 @@ export default function ReviewsScreen() {
       setTotalReviews(data.totalReviews || 0);
 
     } catch (error: any) {
-      Alert.alert('Error', error.message);
+      showMessage(
+        'Error',
+        error.message || 'Unable to load reviews.'
+      );
     } finally {
       setLoading(false);
     }
@@ -60,9 +75,14 @@ export default function ReviewsScreen() {
     fetchReviews();
   }, [id]);
 
+  // Submit or update review
   const submitReview = async () => {
     if (!comment.trim()) {
-      Alert.alert('Required', 'Please enter your review.');
+      showMessage('Required', 'Please enter your review.');
+      return;
+    }
+
+    if (submitting) {
       return;
     }
 
@@ -72,14 +92,18 @@ export default function ReviewsScreen() {
       const token = await getToken();
 
       if (!token) {
-        Alert.alert('Login Required', 'Please login to submit a review.');
+        showMessage(
+          'Login Required',
+          'Please login to submit a review.'
+        );
+
         router.push('/login');
         return;
       }
 
       const url = editingReviewId
-        ? `${API_URL}/reviews/${editingReviewId}`
-        : `${API_URL}/reviews`;
+        ? `${API_URL}/api/reviews/${editingReviewId}`
+        : `${API_URL}/api/reviews`;
 
       const response = await fetch(url, {
         method: editingReviewId ? 'PUT' : 'POST',
@@ -91,39 +115,127 @@ export default function ReviewsScreen() {
 
         body: JSON.stringify(
           editingReviewId
-            ? { rating, comment }
-            : { productId: id, rating, comment }
+            ? { rating, comment: comment.trim() }
+            : {
+                productId: id,
+                rating,
+                comment: comment.trim(),
+              }
         ),
       });
 
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.message || 'Unable to submit review.');
+        throw new Error(
+          data.message || 'Unable to submit review.'
+        );
       }
-
-      Alert.alert('Success', data.message);
 
       setComment('');
       setRating(5);
       setEditingReviewId('');
 
-      fetchReviews();
+      await fetchReviews();
+
+      showMessage(
+        'Success',
+        data.message || 'Your review was submitted successfully.'
+      );
 
     } catch (error: any) {
-      Alert.alert('Error', error.message);
+      showMessage(
+        'Error',
+        error.message || 'Unable to submit review.'
+      );
     } finally {
       setSubmitting(false);
     }
   };
 
+  // Edit review
   const editReview = (review: any) => {
     setEditingReviewId(review._id);
     setRating(review.rating);
     setComment(review.comment);
   };
 
+  // Perform deletion
+  const performDelete = async (reviewId: string) => {
+    if (deleting) {
+      return;
+    }
+
+    try {
+      setDeleting(true);
+
+      const token = await getToken();
+
+      if (!token) {
+        showMessage(
+          'Login Required',
+          'Please login to delete your review.'
+        );
+
+        router.push('/login');
+        return;
+      }
+
+      const response = await fetch(
+        `${API_URL}/api/reviews/${reviewId}`,
+        {
+          method: 'DELETE',
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.message || 'Unable to delete review.'
+        );
+      }
+
+      if (editingReviewId === reviewId) {
+        setEditingReviewId('');
+        setComment('');
+        setRating(5);
+      }
+
+      await fetchReviews();
+
+      showMessage(
+        'Success',
+        data.message || 'Review deleted successfully.'
+      );
+
+    } catch (error: any) {
+      showMessage(
+        'Error',
+        error.message || 'Unable to delete review.'
+      );
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  // Delete confirmation
   const deleteReview = (reviewId: string) => {
+    if (Platform.OS === 'web') {
+      const confirmed = window.confirm(
+        'Are you sure you want to delete this review?'
+      );
+
+      if (confirmed) {
+        performDelete(reviewId);
+      }
+
+      return;
+    }
+
     Alert.alert(
       'Delete Review',
       'Are you sure you want to delete this review?',
@@ -135,34 +247,7 @@ export default function ReviewsScreen() {
         {
           text: 'Delete',
           style: 'destructive',
-          onPress: async () => {
-            try {
-              const token = await getToken();
-
-              const response = await fetch(
-                `${API_URL}/reviews/${reviewId}`,
-                {
-                  method: 'DELETE',
-                  headers: {
-                    Authorization: `Bearer ${token}`,
-                  },
-                }
-              );
-
-              const data = await response.json();
-
-              if (!response.ok) {
-                throw new Error(data.message);
-              }
-
-              Alert.alert('Success', data.message);
-
-              fetchReviews();
-
-            } catch (error: any) {
-              Alert.alert('Error', error.message);
-            }
-          },
+          onPress: () => performDelete(reviewId),
         },
       ]
     );
@@ -213,6 +298,7 @@ export default function ReviewsScreen() {
               <TouchableOpacity
                 key={star}
                 onPress={() => setRating(star)}
+                disabled={submitting}
               >
                 <Text style={styles.star}>
                   {star <= rating ? '⭐' : '☆'}
@@ -228,10 +314,14 @@ export default function ReviewsScreen() {
             multiline
             value={comment}
             onChangeText={setComment}
+            editable={!submitting}
           />
 
           <TouchableOpacity
-            style={styles.submitButton}
+            style={[
+              styles.submitButton,
+              submitting && styles.disabledButton,
+            ]}
             onPress={submitReview}
             disabled={submitting}
           >
@@ -251,6 +341,7 @@ export default function ReviewsScreen() {
                 setComment('');
                 setRating(5);
               }}
+              disabled={submitting}
             >
               <Text style={styles.cancelEdit}>CANCEL EDIT</Text>
             </TouchableOpacity>
@@ -295,8 +386,11 @@ export default function ReviewsScreen() {
 
                 <TouchableOpacity
                   onPress={() => deleteReview(review._id)}
+                  disabled={deleting}
                 >
-                  <Text style={styles.delete}>DELETE</Text>
+                  <Text style={styles.delete}>
+                    {deleting ? 'PLEASE WAIT...' : 'DELETE'}
+                  </Text>
                 </TouchableOpacity>
               </View>
 
@@ -408,6 +502,10 @@ const styles = StyleSheet.create({
     borderRadius: 7,
     alignItems: 'center',
     marginTop: 15,
+  },
+
+  disabledButton: {
+    opacity: 0.6,
   },
 
   submitText: {

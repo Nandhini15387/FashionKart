@@ -1,5 +1,9 @@
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useState,
+} from 'react';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -8,6 +12,7 @@ import {
   Alert,
   Image,
   Modal,
+  Platform,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -15,6 +20,7 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
 
 import { useCart } from '@/context/CartContext';
@@ -65,6 +71,15 @@ type Product = {
 
 export default function HomeScreen() {
   const router = useRouter();
+  const { width: screenWidth } = useWindowDimensions();
+
+  const isDesktop = Platform.OS === 'web' && screenWidth >= 1100;
+  const isTablet = screenWidth >= 700 && !isDesktop;
+
+  const columns = isDesktop ? 4 : isTablet ? 3 : 2;
+
+  const cardWidth =
+    (screenWidth - 28 - (columns - 1) * 12) / columns;
 
   const { theme } = useAppTheme();
   const colors = theme.colors;
@@ -103,6 +118,15 @@ export default function HomeScreen() {
   const [selectedPrice, setSelectedPrice] = useState(0);
   const [selectedDiscount, setSelectedDiscount] = useState(0);
   const [sortBy, setSortBy] = useState('default');
+
+  // CROSS-PLATFORM MESSAGE
+  const showMessage = (title: string, message: string) => {
+    if (Platform.OS === 'web') {
+      window.alert(`${title}\n\n${message}`);
+    } else {
+      Alert.alert(title, message);
+    }
+  };
 
   // FETCH PRODUCTS FROM MONGODB
   const fetchProducts = async () => {
@@ -385,47 +409,60 @@ export default function HomeScreen() {
 
   // ADD OR REMOVE WISHLIST
   const toggleWishlist = async (product: Product) => {
-    if (isWishlisted(product.id)) {
-      await removeFromWishlist(product.id);
-      await fetchRecommendations();
-      Alert.alert('Wishlist', 'Product removed from wishlist.');
-    } else {
-      await addToWishlist({
-        id: product.id,
-        name: product.name,
-        brand: product.brand,
-        price: product.price,
-        oldPrice: product.oldPrice,
-        image: product.image,
-      });
+    try {
+      if (isWishlisted(product.id)) {
+        await removeFromWishlist(product.id);
+        showMessage('Wishlist', 'Product removed from wishlist.');
+      } else {
+        await addToWishlist({
+          id: product.id,
+          name: product.name,
+          brand: product.brand,
+          price: product.price,
+          oldPrice: product.oldPrice,
+          image: product.image,
+        });
 
-      await fetchRecommendations();
-      Alert.alert('Wishlist', 'Product added successfully!');
+        showMessage('Wishlist', 'Product added successfully!');
+      }
+    } catch (error: any) {
+      console.log('Wishlist update error:', error);
+      showMessage(
+        'Wishlist',
+        error?.message || 'Unable to update your wishlist.'
+      );
     }
   };
 
-  // ADD CONTINUE SHOPPING OR RECOMMENDED PRODUCT TO WISHLIST
+  // ADD OR REMOVE CONTINUE SHOPPING OR RECOMMENDED PRODUCT
   const addContinueProductToWishlist = async (product: any) => {
     const productId = product._id || product.id;
 
     if (!productId) return;
 
-    if (isWishlisted(productId)) {
-      Alert.alert('Wishlist', 'This product is already in your wishlist.');
-      return;
+    try {
+      if (isWishlisted(productId)) {
+        await removeFromWishlist(productId);
+        showMessage('Wishlist', 'Product removed from wishlist.');
+      } else {
+        await addToWishlist({
+          id: productId,
+          name: product.name,
+          brand: product.brand,
+          price: `₹${Number(product.price).toLocaleString('en-IN')}`,
+          oldPrice: `₹${Number(product.oldPrice || 0).toLocaleString('en-IN')}`,
+          image: product.image,
+        });
+
+        showMessage('Wishlist', 'Product added successfully!');
+      }
+    } catch (error: any) {
+      console.log('Wishlist update error:', error);
+      showMessage(
+        'Wishlist',
+        error?.message || 'Unable to update your wishlist.'
+      );
     }
-
-    await addToWishlist({
-      id: productId,
-      name: product.name,
-      brand: product.brand,
-      price: `₹${Number(product.price).toLocaleString('en-IN')}`,
-      oldPrice: `₹${Number(product.oldPrice || 0).toLocaleString('en-IN')}`,
-      image: product.image,
-    });
-
-    await fetchRecommendations();
-    Alert.alert('Wishlist', 'Product added successfully!');
   };
 
   // OPEN SIZE SELECTION
@@ -446,7 +483,7 @@ export default function HomeScreen() {
   // ADD SELECTED PRODUCT TO CART
   const confirmAddToCart = () => {
     if (!selectedProduct || !selectedSize) {
-      Alert.alert('Select Size', 'Please select a size first.');
+      showMessage('Select Size', 'Please select a size first.');
       return;
     }
 
@@ -464,7 +501,7 @@ export default function HomeScreen() {
     setSelectedProduct(null);
     setSelectedSize('');
 
-    Alert.alert('Cart', 'Product added to your cart successfully!');
+    showMessage('Cart', 'Product added to your cart successfully!');
   };
 
   // FILTER PRODUCTS
@@ -623,7 +660,7 @@ export default function HomeScreen() {
           ))}
         </ScrollView>
 
-        {/* BANNER */}
+                {/* BANNER */}
         <View style={styles.banner}>
           <Image
             source={{
@@ -647,7 +684,7 @@ export default function HomeScreen() {
 
             <TouchableOpacity
               style={styles.shopButton}
-              onPress={resetFilters}
+              onPress={() => router.push('/discounts')}
             >
               <Text style={styles.shopButtonText}>
                 SHOP NOW →
@@ -1061,7 +1098,7 @@ export default function HomeScreen() {
               return (
                 <TouchableOpacity
                   key={product.id}
-                  style={styles.productCard}
+                  style={[styles.productCard, { width: cardWidth }]}
                   activeOpacity={0.8}
                   onPress={() => openProduct(product.id)}
                 >
@@ -1080,7 +1117,11 @@ export default function HomeScreen() {
 
                   <TouchableOpacity
                     style={styles.wishlistButton}
-                    onPress={() => toggleWishlist(product)}
+                    activeOpacity={0.7}
+                    onPress={(event) => {
+                      event.stopPropagation();
+                      toggleWishlist(product);
+                    }}
                   >
                     <Text
                       style={[
@@ -1616,21 +1657,23 @@ function createStyles(colors: any) {
     productGrid: {
       flexDirection: 'row',
       flexWrap: 'wrap',
-      justifyContent: 'space-between',
+      justifyContent: 'flex-start',
+      gap: 12,
       paddingHorizontal: 14,
     },
 
-    productCard: {
-      width: '48%',
-      marginBottom: 22,
+      productCard: {
+      marginBottom: 10,
       backgroundColor: colors.card,
+      overflow: 'hidden',
     },
 
     productImage: {
       width: '100%',
-      height: 190,
+      aspectRatio: 0.78,
       borderRadius: 7,
       backgroundColor: colors.backgroundElement,
+      resizeMode: 'cover',
     },
 
     discountBadge: {

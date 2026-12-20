@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -198,7 +199,40 @@ export default function AccountScreen() {
     }
   };
 
+  const performLogout = async () => {
+    try {
+      await removeToken();
+
+      setUser(null);
+
+      router.replace('/login');
+    } catch (error) {
+      console.error('Logout error:', error);
+
+      if (Platform.OS === 'web') {
+        window.alert('Unable to logout. Please try again.');
+      } else {
+        Alert.alert(
+          'Logout Error',
+          'Unable to logout. Please try again.'
+        );
+      }
+    }
+  };
+
   const handleLogout = () => {
+    if (Platform.OS === 'web') {
+      const confirmed = window.confirm(
+        'Are you sure you want to logout?'
+      );
+
+      if (confirmed) {
+        performLogout();
+      }
+
+      return;
+    }
+
     Alert.alert(
       'Logout',
       'Are you sure you want to logout?',
@@ -210,21 +244,7 @@ export default function AccountScreen() {
         {
           text: 'Logout',
           style: 'destructive',
-          onPress: async () => {
-            await removeToken();
-            setUser(null);
-
-            Alert.alert(
-              'Logged Out',
-              'You have successfully logged out.',
-              [
-                {
-                  text: 'OK',
-                  onPress: () => router.replace('/login'),
-                },
-              ]
-            );
-          },
+          onPress: performLogout,
         },
       ]
     );

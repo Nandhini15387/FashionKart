@@ -23,7 +23,7 @@ export type CartItem = {
 type CartContextType = {
   cart: CartItem[];
   savedForLater: CartItem[];
-  addToCart: (product: Omit<CartItem, 'quantity'>) => void;
+  addToCart: (product: Omit<CartItem, 'quantity'>) => Promise<void>;
   removeFromCart: (id: string, size: string, color?: string) => void;
   updateQuantity: (
     id: string,
@@ -77,7 +77,6 @@ export function CartProvider({
       }));
   };
 
-  // Refresh cart from MongoDB or local storage.
   const refreshCart = async () => {
     try {
       const token = await getToken();
@@ -123,14 +122,11 @@ export function CartProvider({
           JSON.stringify(formattedSaved)
         ),
       ]);
-
-      console.log('Cart loaded from MongoDB successfully!');
     } catch (error) {
       console.log('Cart loading error:', error);
     }
   };
 
-  // Load cart when app starts.
   useEffect(() => {
     const initializeCart = async () => {
       try {
@@ -143,7 +139,6 @@ export function CartProvider({
     initializeCart();
   }, []);
 
-  // Save both lists locally.
   useEffect(() => {
     if (!isLoaded) return;
 
@@ -155,75 +150,72 @@ export function CartProvider({
     });
   }, [cart, savedForLater, isLoaded]);
 
-  // Add product to cart.
-  const addToCart = (product: Omit<CartItem, 'quantity'>) => {
+  // Add product and wait for backend confirmation.
+  const addToCart = async (
+    product: Omit<CartItem, 'quantity'>
+  ): Promise<void> => {
     const normalizedProduct = {
       ...product,
       color: product.color || '',
     };
 
-    setCart((previousCart) => {
-      const existingItem = previousCart.find((item) =>
-        sameVariant(
-          item,
-          normalizedProduct.id,
-          normalizedProduct.size,
-          normalizedProduct.color
-        )
-      );
+    const token = await getToken();
 
-      if (existingItem) {
-        return previousCart.map((item) =>
+    // Guest cart.
+    if (!token) {
+      setCart((previousCart) => {
+        const existingItem = previousCart.find((item) =>
           sameVariant(
             item,
             normalizedProduct.id,
             normalizedProduct.size,
             normalizedProduct.color
           )
-            ? { ...item, quantity: item.quantity + 1 }
-            : item
         );
-      }
 
-      return [...previousCart, { ...normalizedProduct, quantity: 1 }];
-    });
-
-    const sync = async () => {
-      try {
-        const token = await getToken();
-        if (!token) return;
-
-        const response = await fetch(`${API_URL}/api/cart/add`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            productId: product.id,
-            size: product.size,
-            color: product.color || '',
-            quantity: 1,
-          }),
-        });
-
-        const data = await response.json();
-
-        if (!response.ok) {
-          throw new Error(data.message || 'Unable to add product.');
+        if (existingItem) {
+          return previousCart.map((item) =>
+            sameVariant(
+              item,
+              normalizedProduct.id,
+              normalizedProduct.size,
+              normalizedProduct.color
+            )
+              ? { ...item, quantity: item.quantity + 1 }
+              : item
+          );
         }
 
-        await refreshCart();
-      } catch (error) {
-        console.log('Cart add error:', error);
-        await refreshCart();
-      }
-    };
+        return [...previousCart, { ...normalizedProduct, quantity: 1 }];
+      });
 
-    sync();
+      return;
+    }
+
+    // Logged-in user: backend must confirm before success.
+    const response = await fetch(`${API_URL}/api/cart/add`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        productId: normalizedProduct.id,
+        size: normalizedProduct.size,
+        color: normalizedProduct.color,
+        quantity: 1,
+      }),
+    });
+
+    const data = await response.json();
+
+    if (!response.ok || !data.success) {
+      throw new Error(data.message || 'Unable to add product to cart.');
+    }
+
+    await refreshCart();
   };
 
-  // Remove product from cart.
   const removeFromCart = (
     id: string,
     size: string,
@@ -269,7 +261,6 @@ export function CartProvider({
     sync();
   };
 
-  // Update product quantity.
   const updateQuantity = (
     id: string,
     size: string,
@@ -321,7 +312,6 @@ export function CartProvider({
     sync();
   };
 
-  // Move product from cart to Save for Later.
   const saveForLater = (
     id: string,
     size: string,
@@ -394,7 +384,6 @@ export function CartProvider({
     sync();
   };
 
-  // Move product from Save for Later back to cart.
   const moveToCart = (
     id: string,
     size: string,
@@ -467,7 +456,6 @@ export function CartProvider({
     sync();
   };
 
-  // Remove product from Save for Later.
   const removeSavedItem = (
     id: string,
     size: string,

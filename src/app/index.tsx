@@ -77,10 +77,10 @@ export default function HomeScreen() {
 
   const columns = isDesktop ? 4 : isTablet ? 3 : 2;
 
-  const cardWidth =
-    gridWidth > 0
-      ? (gridWidth - 28 - (columns - 1) * 12) / columns
-      : 0;
+  const cardWidth = Math.max(
+    140,
+    (gridWidth - 28 - (columns - 1) * 12) / columns
+  );
 
   const { theme } = useAppTheme();
   const colors = theme.colors;

@@ -66,6 +66,7 @@ export default function ProductDetails() {
   const [selectedSize, setSelectedSize] = useState('');
   const [selectedColor, setSelectedColor] = useState('');
   const [loading, setLoading] = useState(true);
+  const [addingToBag, setAddingToBag] = useState(false);
   const [error, setError] = useState('');
 
   // TRACK RECENTLY VIEWED AND BROWSING HISTORY
@@ -274,18 +275,18 @@ export default function ProductDetails() {
     }
   };
 
-  // ADD PRODUCT TO BAG
-  const handleAddToBag = () => {
-    if (!product) return;
+  // VALIDATE PRODUCT SELECTION
+  const validateProductSelection = () => {
+    if (!product) return false;
 
     if (!selectedSize) {
       Alert.alert('Select Size', 'Please select a size first.');
-      return;
+      return false;
     }
 
     if (product.colors.length > 0 && !selectedColor) {
       Alert.alert('Select Color', 'Please select a color first.');
-      return;
+      return false;
     }
 
     if (product.stock <= 0) {
@@ -293,33 +294,73 @@ export default function ProductDetails() {
         'Out of Stock',
         'This product is currently unavailable.'
       );
-      return;
+      return false;
     }
 
-    addToCart({
-      id: product.id,
-      name: product.name,
-      brand: product.brand,
-      price: product.price,
-      image: selectedProductImage,
-      size: selectedSize,
-      color: selectedColor,
-    });
+    return true;
+  };
 
-    Alert.alert(
-      'Added to Bag!',
-      `${product.name} has been added to your shopping bag.`,
-      [
-        {
-          text: 'CONTINUE SHOPPING',
-          style: 'cancel',
-        },
-        {
-          text: 'VIEW BAG',
-          onPress: () => router.push('/cart'),
-        },
-      ]
-    );
+  // ADD PRODUCT TO BAG
+  const handleAddToBag = async () => {
+    if (!product || addingToBag) return;
+
+    if (!validateProductSelection()) return;
+
+    try {
+      setAddingToBag(true);
+
+      await addToCart({
+        id: product.id,
+        name: product.name,
+        brand: product.brand,
+        price: product.price,
+        image: selectedProductImage,
+        size: selectedSize,
+        color: selectedColor,
+      });
+
+      Alert.alert(
+        'Added to Bag!',
+        `${product.name} has been added to your shopping bag.`,
+        [
+          {
+            text: 'CONTINUE SHOPPING',
+            style: 'cancel',
+          },
+          {
+            text: 'VIEW BAG',
+            onPress: () => router.push('/cart'),
+          },
+        ]
+      );
+    } catch (error: any) {
+      console.log('Add To Bag Error:', error);
+
+      Alert.alert(
+        'Unable to Add Product',
+        error?.message ||
+          'Something went wrong while adding this product to your bag. Please try again.'
+      );
+    } finally {
+      setAddingToBag(false);
+    }
+  };
+
+  // BUY ONLY THE CURRENT PRODUCT
+  const handleBuyNow = () => {
+    if (!product) return;
+
+    if (!validateProductSelection()) return;
+
+    router.push({
+      pathname: '/checkout',
+      params: {
+        mode: 'direct',
+        productId: product.id,
+        size: selectedSize,
+        color: selectedColor,
+      },
+    });
   };
 
   if (loading) {
@@ -329,7 +370,9 @@ export default function ProductDetails() {
           barStyle={theme.name === 'dark' ? 'light-content' : 'dark-content'}
           backgroundColor={colors.background}
         />
+
         <ActivityIndicator size="large" color={colors.primary} />
+
         <Text style={styles.statusText}>Loading product...</Text>
       </View>
     );
@@ -500,19 +543,39 @@ export default function ProductDetails() {
               : 'Currently Out of Stock'}
           </Text>
 
+          {/* ADD TO BAG */}
           <TouchableOpacity
             style={[
               styles.addButton,
               product.stock <= 0 && styles.disabledButton,
             ]}
             onPress={handleAddToBag}
-            disabled={product.stock <= 0}
+            disabled={product.stock <= 0 || addingToBag}
           >
-            <Text style={styles.addButtonText}>
-              {product.stock > 0 ? 'ADD TO BAG' : 'OUT OF STOCK'}
+            {addingToBag ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Text style={styles.addButtonText}>
+                {product.stock > 0 ? 'ADD TO BAG' : 'OUT OF STOCK'}
+              </Text>
+            )}
+          </TouchableOpacity>
+
+          {/* BUY NOW */}
+          <TouchableOpacity
+            style={[
+              styles.buyNowButton,
+              product.stock <= 0 && styles.disabledButton,
+            ]}
+            onPress={handleBuyNow}
+            disabled={product.stock <= 0 || addingToBag}
+          >
+            <Text style={styles.buyNowText}>
+              BUY NOW
             </Text>
           </TouchableOpacity>
 
+          {/* VIEW SHOPPING BAG */}
           <TouchableOpacity
             style={styles.viewBagButton}
             onPress={() => router.push('/cart')}
@@ -522,6 +585,7 @@ export default function ProductDetails() {
             </Text>
           </TouchableOpacity>
 
+          {/* WISHLIST */}
           <TouchableOpacity
             style={[
               styles.wishlistButton,
@@ -541,6 +605,7 @@ export default function ProductDetails() {
             </Text>
           </TouchableOpacity>
 
+          {/* REVIEWS */}
           <TouchableOpacity
             style={styles.reviewButton}
             onPress={() => router.push(`/reviews/${product.id}`)}
@@ -763,6 +828,20 @@ function createStyles(colors: any) {
     },
 
     addButtonText: {
+      color: '#FFFFFF',
+      fontWeight: 'bold',
+      fontSize: 16,
+    },
+
+    buyNowButton: {
+      backgroundColor: '#16833c',
+      padding: 17,
+      borderRadius: 6,
+      alignItems: 'center',
+      marginTop: 12,
+    },
+
+    buyNowText: {
       color: '#FFFFFF',
       fontWeight: 'bold',
       fontSize: 16,

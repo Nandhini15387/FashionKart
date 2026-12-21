@@ -360,6 +360,304 @@ router.post('/create-order', async (req, res) => {
   }
 });
 
+// CREATE A DIRECT BUY-NOW MOCK PAYMENT ORDER
+// This endpoint orders only the selected product.
+// It does NOT read, modify, or clear the user's cart.
+router.post('/create-direct-order', async (req, res) => {
+  if (!isMockPaymentsEnabled()) {
+    return res.status(403).json({
+      success: false,
+      message: 'Mock payments are disabled.',
+    });
+  }
+
+  const session = await mongoose.startSession();
+
+  try {
+    const {
+      addressId,
+      productId,
+      size,
+      color,
+      quantity = 1,
+    } = req.body;
+
+    if (
+      !mongoose.Types.ObjectId.isValid(addressId) ||
+      !mongoose.Types.ObjectId.isValid(productId)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please select a valid address and product.',
+      });
+    }
+
+    if (quantity !== 1) {
+      return res.status(400).json({
+        success: false,
+        message: 'Buy Now supports one unit of the selected product.',
+      });
+    }
+
+    if (!size || typeof size !== 'string') {
+      return res.status(400).json({
+        success: false,
+        message: 'Please select a valid product size.',
+      });
+    }
+
+    if (color !== undefined && typeof color !== 'string') {
+      return res.status(400).json({
+        success: false,
+        message: 'Please select a valid product color.',
+      });
+    }
+
+    const address = await Address.findOne({
+      _id: addressId,
+      user: req.user.id,
+    });
+
+    if (!address) {
+      return res.status(404).json({
+        success: false,
+        message: 'Delivery address not found.',
+      });
+    }
+
+    const product = await Product.findOne({
+      _id: productId,
+      isActive: true,
+    });
+
+    if (!product) {
+      return res.status(404).json({
+        success: false,
+        message: 'This product is no longer available.',
+      });
+    }
+
+    if (
+      Array.isArray(product.sizes) &&
+      !product.sizes.includes(size)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'The selected size is not available.',
+      });
+    }
+
+    const selectedColor = color || '';
+
+    if (
+      Array.isArray(product.colors) &&
+      product.colors.length > 0 &&
+      !product.colors.some(
+        (availableColor) =>
+          availableColor.toLowerCase() ===
+          selectedColor.toLowerCase()
+      )
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'The selected color is not available.',
+      });
+    }
+
+    if (product.stock < 1) {
+      return res.status(409).json({
+        success: false,
+        message: 'This product is currently out of stock.',
+      });
+    }
+
+    const mockReference =
+      `mock_${new mongoose.Types.ObjectId().toString()}`;
+
+    const paymentExpiresAt = new Date(
+      Date.now() + PAYMENT_EXPIRY_MINUTES * 60 * 1000
+    );
+
+    let createdOrder = null;
+    let totalAmount = 0;
+
+    await session.withTransaction(async () => {
+      // Recheck the product inside the transaction.
+      const currentProduct = await Product.findOne({
+        _id: productId,
+        isActive: true,
+      }).session(session);
+
+      if (!currentProduct) {
+        const error = new Error(
+          'This product is no longer available.'
+        );
+        error.statusCode = 409;
+        throw error;
+      }
+
+      if (
+        !currentProduct.sizes.includes(size) ||
+        (
+          currentProduct.colors.length > 0 &&
+          !currentProduct.colors.some(
+            (availableColor) =>
+              availableColor.toLowerCase() ===
+              selectedColor.toLowerCase()
+          )
+        )
+      ) {
+        const error = new Error(
+          'The selected product variant is no longer available.'
+        );
+        error.statusCode = 409;
+        throw error;
+      }
+
+      totalAmount = Number(currentProduct.price);
+
+      const amountInPaise = Math.round(totalAmount * 100);
+
+      if (
+        !Number.isSafeInteger(amountInPaise) ||
+        amountInPaise <= 0
+      ) {
+        const error = new Error('Invalid payment amount.');
+        error.statusCode = 400;
+        throw error;
+      }
+
+      // Reserve exactly one unit of this product.
+      const updatedProduct = await Product.findOneAndUpdate(
+        {
+          _id: productId,
+          isActive: true,
+          stock: { $gte: 1 },
+        },
+        {
+          $inc: { stock: -1 },
+        },
+        {
+          new: true,
+          session,
+        }
+      );
+
+      if (!updatedProduct) {
+        const error = new Error(
+          'This product is out of stock. Please try again.'
+        );
+        error.statusCode = 409;
+        throw error;
+      }
+
+      const orderItems = [
+        {
+          product: currentProduct._id,
+          name: currentProduct.name,
+          image: currentProduct.image,
+          price: currentProduct.price,
+          size,
+          color: selectedColor,
+          quantity: 1,
+        },
+      ];
+
+      const shippingAddress = [
+        address.fullName,
+        address.mobile,
+        address.houseNo,
+        address.street,
+        address.locality,
+        address.city,
+        address.state,
+        address.pincode,
+      ]
+        .filter(Boolean)
+        .join(', ');
+
+      const [order] = await Order.create(
+        [
+          {
+            user: req.user.id,
+            items: orderItems,
+            totalAmount,
+            shippingAddress,
+            paymentMethod: 'Mock',
+            paymentStatus: 'Pending',
+            paymentExpiresAt,
+            stockReservationStatus: 'Reserved',
+            orderStatus: 'Placed',
+            paymentReference: mockReference,
+            deliveryTimeline: [
+              {
+                status: 'Placed',
+                description:
+                  'Direct Buy Now test order created. Simulated payment is pending.',
+                timestamp: new Date(),
+              },
+            ],
+          },
+        ],
+        { session }
+      );
+
+      createdOrder = order;
+
+      await PaymentEvent.create(
+        [
+          {
+            provider: 'Mock',
+            eventId: `mock-order-${mockReference}`,
+            eventType: 'mock.payment.created',
+            order: order._id,
+            user: req.user.id,
+            paymentId: mockReference,
+            amount: totalAmount,
+            currency: 'INR',
+            status: 'Pending',
+            signatureVerified: false,
+            details: {
+              testMode: true,
+              directPurchase: true,
+              productId: productId.toString(),
+              paymentExpiresAt,
+              note: 'No real money was collected.',
+            },
+          },
+        ],
+        { session }
+      );
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: 'Direct test payment order created successfully.',
+      testMode: true,
+      notice: 'This is a simulation. No real money will be collected.',
+      order: createdOrder,
+      mockPayment: {
+        orderId: createdOrder._id,
+        paymentReference: mockReference,
+        amount: Math.round(totalAmount * 100),
+        currency: 'INR',
+        expiresAt: paymentExpiresAt,
+        availableScenarios: ['success', 'failure'],
+      },
+    });
+  } catch (error) {
+    console.error('Create direct mock payment order error:', error);
+
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      message:
+        error.message || 'Unable to create direct test payment order.',
+    });
+  } finally {
+    await session.endSession();
+  }
+});
+
 // COMPLETE A MOCK PAYMENT
 router.post('/complete', async (req, res) => {
   if (!isMockPaymentsEnabled()) {

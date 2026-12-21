@@ -13,7 +13,12 @@ import {
   View,
 } from 'react-native';
 
-import { useFocusEffect, useRouter } from 'expo-router';
+import {
+  useFocusEffect,
+  useLocalSearchParams,
+  useRouter,
+} from 'expo-router';
+
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAppTheme } from '@/context/ThemeContext';
@@ -27,6 +32,25 @@ type MockPaymentInfo = {
 
 export default function CheckoutScreen() {
   const router = useRouter();
+
+  const params = useLocalSearchParams<{
+    mode?: string | string[];
+    productId?: string | string[];
+    size?: string | string[];
+    color?: string | string[];
+  }>();
+
+  const getParamValue = (
+    value: string | string[] | undefined
+  ) => Array.isArray(value) ? value[0] : value || '';
+
+  const mode = getParamValue(params.mode);
+  const productId = getParamValue(params.productId);
+  const selectedSize = getParamValue(params.size);
+  const selectedColor = getParamValue(params.color);
+
+  const isDirectPurchase =
+    mode === 'direct' && Boolean(productId);
 
   const goBackSafely = () => {
     if (router.canGoBack()) {
@@ -43,12 +67,15 @@ export default function CheckoutScreen() {
   const styles = createStyles(colors);
 
   const [cart, setCart] = useState<any>(null);
+  const [directProduct, setDirectProduct] = useState<any>(null);
+
   const [addresses, setAddresses] = useState<any[]>([]);
   const [selectedAddress, setSelectedAddress] = useState('');
 
   const [loading, setLoading] = useState(true);
   const [placingOrder, setPlacingOrder] = useState(false);
   const [acceptingChanges, setAcceptingChanges] = useState(false);
+
   const [reviewInfo, setReviewInfo] = useState<any>(null);
 
   const [selectedPaymentMethod, setSelectedPaymentMethod] =
@@ -102,8 +129,10 @@ export default function CheckoutScreen() {
     return data;
   };
 
-  // FETCH CART AND ADDRESSES
-  const fetchCheckoutData = async () => {
+  // FETCH CHECKOUT DATA
+  // Direct purchase fetches only the selected product and addresses.
+  // Normal checkout fetches the cart and addresses.
+  const fetchCheckoutData = useCallback(async () => {
     try {
       const token = await getToken();
 
@@ -125,30 +154,92 @@ export default function CheckoutScreen() {
         Authorization: `Bearer ${token}`,
       };
 
-      const [cartResponse, addressResponse] = await Promise.all([
-        fetch(`${API_URL}/api/cart`, { headers }),
-        fetch(`${API_URL}/api/addresses`, { headers }),
-      ]);
-
-      const cartData = await parseResponse(cartResponse);
-      const addressData = await parseResponse(addressResponse);
-
-      setCart(cartData);
-
-      const savedAddresses = addressData.addresses || [];
-
-      setAddresses(savedAddresses);
-
-      const defaultAddress = savedAddresses.find(
-        (address: any) => address.isDefault
+      const addressRequest = fetch(
+        `${API_URL}/api/addresses`,
+        { headers }
       );
 
-      if (defaultAddress) {
-        setSelectedAddress(defaultAddress._id);
-      } else if (savedAddresses.length > 0) {
-        setSelectedAddress(savedAddresses[0]._id);
+      if (isDirectPurchase) {
+        const productRequest = fetch(
+          `${API_URL}/api/products/${productId}`,
+          { headers }
+        );
+
+        const [addressResponse, productResponse] =
+          await Promise.all([
+            addressRequest,
+            productRequest,
+          ]);
+
+        const addressData = await parseResponse(addressResponse);
+        const productData = await parseResponse(productResponse);
+
+        const product =
+          productData.product ||
+          productData.data?.product ||
+          productData.data ||
+          productData;
+
+        if (!product || !product._id) {
+          throw new Error(
+            'Unable to find the selected product.'
+          );
+        }
+
+        setDirectProduct(product);
+
+        // Do not fetch or modify the cart in direct purchase mode.
+        setCart(null);
+        setReviewInfo(null);
+
+        const savedAddresses = addressData.addresses || [];
+
+        setAddresses(savedAddresses);
+
+        const defaultAddress = savedAddresses.find(
+          (address: any) => address.isDefault
+        );
+
+        if (defaultAddress) {
+          setSelectedAddress(defaultAddress._id);
+        } else if (savedAddresses.length > 0) {
+          setSelectedAddress(savedAddresses[0]._id);
+        } else {
+          setSelectedAddress('');
+        }
       } else {
-        setSelectedAddress('');
+        const cartRequest = fetch(
+          `${API_URL}/api/cart`,
+          { headers }
+        );
+
+        const [cartResponse, addressResponse] =
+          await Promise.all([
+            cartRequest,
+            addressRequest,
+          ]);
+
+        const cartData = await parseResponse(cartResponse);
+        const addressData = await parseResponse(addressResponse);
+
+        setCart(cartData);
+        setDirectProduct(null);
+
+        const savedAddresses = addressData.addresses || [];
+
+        setAddresses(savedAddresses);
+
+        const defaultAddress = savedAddresses.find(
+          (address: any) => address.isDefault
+        );
+
+        if (defaultAddress) {
+          setSelectedAddress(defaultAddress._id);
+        } else if (savedAddresses.length > 0) {
+          setSelectedAddress(savedAddresses[0]._id);
+        } else {
+          setSelectedAddress('');
+        }
       }
     } catch (error: any) {
       console.log('Checkout loading error:', error);
@@ -160,18 +251,27 @@ export default function CheckoutScreen() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [
+    isDirectPurchase,
+    productId,
+    router,
+  ]);
 
   // REFRESH CHECKOUT EVERY TIME THE SCREEN OPENS
   useFocusEffect(
     useCallback(() => {
       setLoading(true);
       fetchCheckoutData();
-    }, [])
+    }, [fetchCheckoutData])
   );
 
   // ACCEPT PRICE AND STOCK CHANGES
+  // Only available for normal cart checkout.
   const acceptCartChanges = async () => {
+    if (isDirectPurchase) {
+      return;
+    }
+
     try {
       setAcceptingChanges(true);
 
@@ -259,7 +359,11 @@ export default function CheckoutScreen() {
       }
 
       setReviewInfo(null);
-      await refreshCart();
+
+      // A direct purchase must never refresh or modify the cart.
+      if (!isDirectPurchase) {
+        await refreshCart();
+      }
 
       if (scenario === 'success') {
         showMessage(
@@ -296,12 +400,31 @@ export default function CheckoutScreen() {
       return;
     }
 
-    if (!cart || !cart.items || cart.items.length === 0) {
-      showMessage(
-        'Empty Cart',
-        'Please add products to your bag.'
-      );
-      return;
+    // Validate the correct checkout mode.
+    if (isDirectPurchase) {
+      if (!directProduct) {
+        showMessage(
+          'Product Unavailable',
+          'Unable to load the selected product. Please try again.'
+        );
+        return;
+      }
+
+      if (!selectedSize) {
+        showMessage(
+          'Select Size',
+          'Please select a product size.'
+        );
+        return;
+      }
+    } else {
+      if (!cart || !cart.items || cart.items.length === 0) {
+        showMessage(
+          'Empty Cart',
+          'Please add products to your bag.'
+        );
+        return;
+      }
     }
 
     try {
@@ -323,25 +446,47 @@ export default function CheckoutScreen() {
         return;
       }
 
-      // MOCK PAYMENT: CREATE A PENDING TEST ORDER
+      // DIRECT BUY NOW REQUEST DATA
+      const directOrderBody = {
+        addressId: selectedAddress,
+        productId,
+        size: selectedSize,
+        color: selectedColor,
+        quantity: 1,
+      };
+
+      // MOCK PAYMENT
       if (selectedPaymentMethod === 'MOCK') {
-        const mockResponse = await fetch(
-          `${API_URL}/api/payments/mock/create-order`,
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({
-              addressId: selectedAddress,
-            }),
-          }
+        const mockEndpoint = isDirectPurchase
+          ? `${API_URL}/api/payments/mock/create-direct-order`
+          : `${API_URL}/api/payments/mock/create-order`;
+
+        const mockResponse = await fetch(mockEndpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(
+            isDirectPurchase
+              ? directOrderBody
+              : {
+                  addressId: selectedAddress,
+                }
+          ),
+        });
+
+        const mockData = await parseResponse(
+          mockResponse,
+          true
         );
 
-        const mockData = await parseResponse(mockResponse, true);
-
-        if (mockResponse.status === 409 && mockData.requiresReview) {
+        // Cart review is only applicable to normal checkout.
+        if (
+          !isDirectPurchase &&
+          mockResponse.status === 409 &&
+          mockData.requiresReview
+        ) {
           setReviewInfo(mockData);
           console.log('Cart requires review:', mockData);
           return;
@@ -360,7 +505,6 @@ export default function CheckoutScreen() {
 
         setReviewInfo(null);
 
-        // OPEN THE CROSS-PLATFORM PAYMENT MODAL
         setMockPayment({
           orderId: mockData.order._id,
           amount: mockData.order.totalAmount,
@@ -369,34 +513,51 @@ export default function CheckoutScreen() {
         return;
       }
 
-      // EXISTING CASH ON DELIVERY ORDER FLOW
-      const response = await fetch(`${API_URL}/api/orders/place`, {
+      // CASH ON DELIVERY
+      const orderEndpoint = isDirectPurchase
+        ? `${API_URL}/api/orders/buy-now`
+        : `${API_URL}/api/orders/place`;
+
+      const response = await fetch(orderEndpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({
-          addressId: selectedAddress,
-        }),
+        body: JSON.stringify(
+          isDirectPurchase
+            ? directOrderBody
+            : {
+                addressId: selectedAddress,
+              }
+        ),
       });
 
       const data = await parseResponse(response, true);
 
       // HANDLE CART PRICE OR STOCK CHANGES
-      if (response.status === 409 && data.requiresReview) {
+      if (
+        !isDirectPurchase &&
+        response.status === 409 &&
+        data.requiresReview
+      ) {
         setReviewInfo(data);
         console.log('Cart requires review:', data);
         return;
       }
 
-      if (!response.ok) {
-        throw new Error(data.message || 'Unable to place your order.');
+      if (!response.ok || !data.success) {
+        throw new Error(
+          data.message || 'Unable to place your order.'
+        );
       }
 
       setReviewInfo(null);
 
-      await refreshCart();
+      // Direct purchase must preserve the existing cart.
+      if (!isDirectPurchase) {
+        await refreshCart();
+      }
 
       showMessage(
         'Order Placed Successfully!',
@@ -424,13 +585,66 @@ export default function CheckoutScreen() {
     );
   }
 
+  const checkoutItems = isDirectPurchase
+    ? directProduct
+      ? [
+          {
+            product: directProduct,
+            size: selectedSize,
+            color: selectedColor,
+            quantity: 1,
+            subtotal: Number(directProduct.price),
+          },
+        ]
+      : []
+    : cart?.items || [];
+
+  const checkoutTotal = isDirectPurchase
+    ? Number(directProduct?.price || 0)
+    : Number(cart?.totalAmount || 0);
+
+  const checkoutItemCount = isDirectPurchase
+    ? directProduct
+      ? 1
+      : 0
+    : Number(cart?.totalItems || 0);
+
+  const canPlaceOrder =
+    isDirectPurchase
+      ? Boolean(directProduct && selectedAddress && selectedSize)
+      : Boolean(cart?.items?.length && selectedAddress);
+
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView showsVerticalScrollIndicator={false}>
-        <Text style={styles.heading}>Checkout</Text>
+        <View style={styles.headingRow}>
+          <TouchableOpacity
+            style={styles.headerBackButton}
+            onPress={goBackSafely}
+          >
+            <Text style={styles.headerBackText}>‹</Text>
+          </TouchableOpacity>
+
+          <Text style={styles.heading}>
+            {isDirectPurchase ? 'Buy Now Checkout' : 'Checkout'}
+          </Text>
+        </View>
+
+        {isDirectPurchase && (
+          <View style={styles.directPurchaseBanner}>
+            <Text style={styles.directPurchaseBannerTitle}>
+              DIRECT PURCHASE
+            </Text>
+
+            <Text style={styles.directPurchaseBannerText}>
+              Only the selected product will be ordered. Your
+              shopping bag will remain unchanged.
+            </Text>
+          </View>
+        )}
 
         {/* PRICE AND STOCK REVIEW */}
-        {reviewInfo && (
+        {!isDirectPurchase && reviewInfo && (
           <View style={styles.reviewSection}>
             <Text style={styles.reviewTitle}>
               Please Review Your Cart
@@ -477,7 +691,7 @@ export default function CheckoutScreen() {
                   (item: any, index: number) => (
                     <View key={`${item.productId}-${index}`}>
                       <Text style={styles.warningProduct}>
-                        {item.name}
+                        {item.name || item.productId}
                       </Text>
 
                       <Text style={styles.warningText}>
@@ -586,47 +800,63 @@ export default function CheckoutScreen() {
 
         {/* ORDER ITEMS */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Order Summary</Text>
+          <Text style={styles.sectionTitle}>
+            {isDirectPurchase ? 'Selected Product' : 'Order Summary'}
+          </Text>
 
-          {cart?.items?.map((item: any, index: number) => (
-            <View
-              key={`${item.product?._id || index}-${item.size}-${item.color || ''}-${index}`}
-              style={styles.productCard}
-            >
-              <Image
-                source={{ uri: item.product?.image }}
-                style={styles.productImage}
-              />
+          {checkoutItems.map((item: any, index: number) => {
+            const product = item.product || {};
 
-              <View style={styles.productDetails}>
-                <Text style={styles.productName}>
-                  {item.product?.name}
-                </Text>
+            return (
+              <View
+                key={
+                  `${product._id || index}-${item.size}-${item.color || ''}-${index}`
+                }
+                style={styles.productCard}
+              >
+                <Image
+                  source={{
+                    uri: product.image || undefined,
+                  }}
+                  style={styles.productImage}
+                />
 
-                <Text style={styles.brand}>
-                  {item.product?.brand || ''}
-                </Text>
-
-                <Text style={styles.productInfo}>
-                  Size: {item.size}
-                </Text>
-
-                {item.color ? (
-                  <Text style={styles.productInfo}>
-                    Color: {item.color}
+                <View style={styles.productDetails}>
+                  <Text style={styles.productName}>
+                    {product.name}
                   </Text>
-                ) : null}
 
-                <Text style={styles.productInfo}>
-                  Quantity: {item.quantity}
-                </Text>
+                  <Text style={styles.brand}>
+                    {product.brand || ''}
+                  </Text>
 
-                <Text style={styles.price}>
-                  ₹{item.subtotal}
-                </Text>
+                  <Text style={styles.productInfo}>
+                    Size: {item.size}
+                  </Text>
+
+                  {item.color ? (
+                    <Text style={styles.productInfo}>
+                      Color: {item.color}
+                    </Text>
+                  ) : null}
+
+                  <Text style={styles.productInfo}>
+                    Quantity: {item.quantity}
+                  </Text>
+
+                  <Text style={styles.price}>
+                    ₹{item.subtotal}
+                  </Text>
+                </View>
               </View>
-            </View>
-          ))}
+            );
+          })}
+
+          {isDirectPurchase && !directProduct && (
+            <Text style={styles.emptyText}>
+              Unable to load the selected product.
+            </Text>
+          )}
         </View>
 
         {/* PAYMENT METHOD */}
@@ -701,8 +931,9 @@ export default function CheckoutScreen() {
 
           <View style={styles.priceRow}>
             <Text style={styles.priceLabel}>Total Items</Text>
+
             <Text style={styles.priceValue}>
-              {cart?.totalItems || 0}
+              {checkoutItemCount}
             </Text>
           </View>
 
@@ -717,7 +948,7 @@ export default function CheckoutScreen() {
             <Text style={styles.totalLabel}>Total Amount</Text>
 
             <Text style={styles.totalPrice}>
-              ₹{cart?.totalAmount || 0}
+              ₹{checkoutTotal}
             </Text>
           </View>
         </View>
@@ -727,16 +958,14 @@ export default function CheckoutScreen() {
           style={[
             styles.placeOrderButton,
             (placingOrder ||
-              !cart?.items?.length ||
-              !selectedAddress ||
-              reviewInfo) &&
+              !canPlaceOrder ||
+              Boolean(reviewInfo)) &&
               styles.disabledButton,
           ]}
           onPress={placeOrder}
           disabled={
             placingOrder ||
-            !cart?.items?.length ||
-            !selectedAddress ||
+            !canPlaceOrder ||
             Boolean(reviewInfo)
           }
         >
@@ -745,9 +974,13 @@ export default function CheckoutScreen() {
               ? 'Placing Order...'
               : reviewInfo
                 ? 'REVIEW CART CHANGES FIRST'
-                : selectedPaymentMethod === 'MOCK'
-                  ? 'CREATE TEST PAYMENT'
-                  : 'PLACE ORDER'}
+                : isDirectPurchase
+                  ? selectedPaymentMethod === 'MOCK'
+                    ? 'BUY NOW - TEST PAYMENT'
+                    : 'BUY NOW'
+                  : selectedPaymentMethod === 'MOCK'
+                    ? 'CREATE TEST PAYMENT'
+                    : 'PLACE ORDER'}
           </Text>
         </TouchableOpacity>
       </ScrollView>
@@ -876,11 +1109,54 @@ const createStyles = (colors: any) =>
       color: colors.secondaryText,
     },
 
+    headingRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 15,
+      paddingVertical: 15,
+    },
+
+    headerBackButton: {
+      width: 38,
+      height: 38,
+      justifyContent: 'center',
+      alignItems: 'center',
+      marginRight: 8,
+    },
+
+    headerBackText: {
+      fontSize: 34,
+      color: colors.text,
+      lineHeight: 38,
+    },
+
     heading: {
       fontSize: 26,
       fontWeight: 'bold',
       color: colors.text,
-      padding: 20,
+    },
+
+    directPurchaseBanner: {
+      backgroundColor: colors.backgroundElement,
+      borderWidth: 1,
+      borderColor: colors.primary,
+      marginHorizontal: 12,
+      marginBottom: 12,
+      padding: 14,
+      borderRadius: 10,
+    },
+
+    directPurchaseBannerTitle: {
+      color: colors.primary,
+      fontWeight: '900',
+      fontSize: 13,
+    },
+
+    directPurchaseBannerText: {
+      color: colors.secondaryText,
+      marginTop: 5,
+      fontSize: 13,
+      lineHeight: 19,
     },
 
     section: {

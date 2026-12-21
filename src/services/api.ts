@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export const API_URL =
-  'https://fashionkart-api-a42y.onrender.com';
+  'https://fashionkart-backend.onrender.com';
 
 export const saveToken = async (token: string) => {
   await AsyncStorage.setItem('fashionkart_token', token);

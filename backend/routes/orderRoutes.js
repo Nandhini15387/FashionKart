@@ -15,6 +15,299 @@ const router = express.Router();
 
 router.use(authMiddleware);
 
+// BUY NOW - PLACE A COD ORDER FOR ONLY ONE SELECTED PRODUCT
+// This endpoint never reads or modifies the shopping cart.
+router.post('/buy-now', async (req, res) => {
+  const session = await mongoose.startSession();
+
+  let createdOrder = null;
+
+  try {
+    const {
+      addressId,
+      productId,
+      size,
+      color = '',
+      quantity = 1,
+    } = req.body;
+
+    if (!mongoose.Types.ObjectId.isValid(addressId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please select a valid delivery address.',
+      });
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(productId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid product.',
+      });
+    }
+
+    if (
+      typeof size !== 'string' ||
+      !size.trim()
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please select a valid product size.',
+      });
+    }
+
+    if (
+      typeof color !== 'string'
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid product colour.',
+      });
+    }
+
+    if (
+      !Number.isInteger(Number(quantity)) ||
+      Number(quantity) !== 1
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Buy Now currently supports one item per order.',
+      });
+    }
+
+    await session.withTransaction(async () => {
+      const address = await Address.findOne({
+        _id: addressId,
+        user: req.user.id,
+      }).session(session);
+
+      if (!address) {
+        const error = new Error(
+          'Delivery address not found.'
+        );
+
+        error.statusCode = 404;
+        throw error;
+      }
+
+      const product = await Product.findOne({
+        _id: productId,
+        isActive: true,
+      }).session(session);
+
+      if (!product) {
+        const error = new Error(
+          'This product is no longer available.'
+        );
+
+        error.statusCode = 404;
+        throw error;
+      }
+
+      if (
+        Array.isArray(product.sizes) &&
+        !product.sizes.includes(size.trim())
+      ) {
+        const error = new Error(
+          'The selected size is not available.'
+        );
+
+        error.statusCode = 400;
+        throw error;
+      }
+
+      const selectedColor = color.trim();
+
+      if (
+        Array.isArray(product.colors) &&
+        product.colors.length > 0 &&
+        !product.colors.some(
+          (availableColor) =>
+            availableColor.toLowerCase() ===
+            selectedColor.toLowerCase()
+        )
+      ) {
+        const error = new Error(
+          'The selected colour is not available.'
+        );
+
+        error.statusCode = 400;
+        throw error;
+      }
+
+      if (product.stock < 1) {
+        const error = new Error(
+          'This product is currently out of stock.'
+        );
+
+        error.statusCode = 409;
+        error.stockConflict = true;
+        throw error;
+      }
+
+      const currentPrice = Number(product.price);
+
+      if (
+        !Number.isFinite(currentPrice) ||
+        currentPrice < 0
+      ) {
+        const error = new Error(
+          'Invalid product price. Please contact support.'
+        );
+
+        error.statusCode = 400;
+        throw error;
+      }
+
+      // Atomically deduct stock.
+      const updatedProduct = await Product.findOneAndUpdate(
+        {
+          _id: productId,
+          isActive: true,
+          stock: { $gte: 1 },
+        },
+        {
+          $inc: { stock: -1 },
+        },
+        {
+          new: true,
+          session,
+        }
+      );
+
+      if (!updatedProduct) {
+        const error = new Error(
+          'Stock changed while placing your order. Please try again.'
+        );
+
+        error.statusCode = 409;
+        error.stockConflict = true;
+        throw error;
+      }
+
+      const shippingAddress = [
+        address.fullName,
+        address.mobile,
+        address.houseNo,
+        address.street,
+        address.locality,
+        address.city,
+        address.state,
+        address.pincode,
+      ]
+        .filter(Boolean)
+        .join(', ');
+
+      const orderItems = [
+        {
+          product: product._id,
+          name: product.name,
+          image: product.image,
+          price: currentPrice,
+          size: size.trim(),
+          color: selectedColor,
+          quantity: 1,
+        },
+      ];
+
+      const [order] = await Order.create(
+        [
+          {
+            user: req.user.id,
+            items: orderItems,
+            totalAmount: currentPrice,
+            shippingAddress,
+
+            paymentMethod: 'COD',
+            paymentStatus: 'Pending',
+
+            stockReservationStatus: 'Consumed',
+
+            orderStatus: 'Placed',
+
+            deliveryTimeline: [
+              {
+                status: 'Placed',
+                description:
+                  'Your Buy Now order has been placed successfully.',
+                timestamp: new Date(),
+              },
+            ],
+          },
+        ],
+        { session }
+      );
+
+      await PaymentEvent.create(
+        [
+          {
+            provider: 'COD',
+            eventId: `COD-order-${order._id.toString()}`,
+            eventType: 'COD_ORDER_PLACED',
+            order: order._id,
+            user: req.user.id,
+            paymentId: null,
+            amount: currentPrice,
+            currency: 'INR',
+            status: 'Pending',
+            signatureVerified: false,
+            processedAt: null,
+            details: {
+              paymentMethod: 'COD',
+              purchaseType: 'BUY_NOW',
+              orderStatus: 'Placed',
+              paymentStatus: 'Pending',
+              stockReservationStatus: 'Consumed',
+              message:
+                'Buy Now Cash on Delivery order successfully placed.',
+            },
+          },
+        ],
+        { session }
+      );
+
+      createdOrder = order;
+    });
+
+    if (createdOrder) {
+      try {
+        await sendPushNotification({
+          userId: req.user.id,
+          title: 'Order Confirmed! 🎉',
+          body: `Your FashionKart Buy Now order has been placed successfully. Total: ₹${createdOrder.totalAmount}.`,
+          category: 'order',
+          data: {
+            orderId: createdOrder._id.toString(),
+            screen: 'orders',
+          },
+        });
+      } catch (notificationError) {
+        console.error(
+          'Buy Now order notification error:',
+          notificationError
+        );
+      }
+    }
+
+    return res.status(201).json({
+      success: true,
+      message: 'Buy Now order placed successfully.',
+      order: createdOrder,
+    });
+  } catch (error) {
+    console.error('Buy Now order error:', error);
+
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      requiresReview: Boolean(error.stockConflict),
+      message:
+        error.message ||
+        'Something went wrong while placing your order.',
+    });
+  } finally {
+    await session.endSession();
+  }
+});
+
 // PLACE ORDER WITH TRANSACTION, STOCK VALIDATION AND PRICE CHECK
 router.post('/place', async (req, res) => {
   const session = await mongoose.startSession();
@@ -231,7 +524,6 @@ router.post('/place', async (req, res) => {
             paymentMethod: 'COD',
             paymentStatus: 'Pending',
 
-            // COD stock is already deducted and committed.
             stockReservationStatus: 'Consumed',
 
             orderStatus: 'Placed',
@@ -248,7 +540,6 @@ router.post('/place', async (req, res) => {
         { session }
       );
 
-      // Record COD payment event in the same transaction.
       await PaymentEvent.create(
         [
           {
@@ -926,8 +1217,6 @@ router.put('/cancel/:id', async (req, res) => {
         throw error;
       }
 
-      // Older orders without an explicitly stored reservation
-      // status are treated as Consumed.
       const previousReservationStatus =
         order.stockReservationStatus || 'Consumed';
 
@@ -944,9 +1233,6 @@ router.put('/cancel/:id', async (req, res) => {
         throw error;
       }
 
-      // Match the existing reservation state.
-      // For older documents without the field, allow the
-      // missing-field case as well.
       const reservationFilter =
         previousReservationStatus === 'Consumed'
           ? {
@@ -959,7 +1245,6 @@ router.put('/cancel/:id', async (req, res) => {
               stockReservationStatus: previousReservationStatus,
             };
 
-      // Change the order status and reservation status atomically.
       const updatedOrder = await Order.findOneAndUpdate(
         {
           _id: id,
@@ -996,7 +1281,6 @@ router.put('/cancel/:id', async (req, res) => {
         throw error;
       }
 
-      // Restore stock only when it has not already been released.
       if (previousReservationStatus !== 'Released') {
         const stockToRestore = new Map();
 

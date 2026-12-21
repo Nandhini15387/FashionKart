@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  Platform,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -49,6 +50,16 @@ export default function ProductDetails() {
   console.log('PRODUCT SCREEN ID:', id);
 
   const router = useRouter();
+
+  // SAFELY RETURN TO THE PREVIOUS SCREEN.
+  // If no previous screen exists, navigate to Home.
+  const goBackSafely = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/');
+    }
+  };
 
   const { theme } = useAppTheme();
   const colors = theme.colors;
@@ -275,22 +286,38 @@ export default function ProductDetails() {
     }
   };
 
-  // VALIDATE PRODUCT SELECTION
+  // SHOW VALIDATION MESSAGES ON WEB AND NATIVE
+  const showSelectionMessage = (title: string, message: string) => {
+    if (Platform.OS === 'web') {
+      window.alert(`${title}\n\n${message}`);
+      return;
+    }
+
+    Alert.alert(title, message);
+  };
+
+  // VALIDATE PRODUCT SELECTION BEFORE ADD TO BAG OR BUY NOW
   const validateProductSelection = () => {
     if (!product) return false;
 
     if (!selectedSize) {
-      Alert.alert('Select Size', 'Please select a size first.');
+      showSelectionMessage(
+        'Select Size',
+        'Please select your preferred size before continuing.'
+      );
       return false;
     }
 
     if (product.colors.length > 0 && !selectedColor) {
-      Alert.alert('Select Color', 'Please select a color first.');
+      showSelectionMessage(
+        'Select Color',
+        'Please select your preferred colour before continuing.'
+      );
       return false;
     }
 
     if (product.stock <= 0) {
-      Alert.alert(
+      showSelectionMessage(
         'Out of Stock',
         'This product is currently unavailable.'
       );
@@ -319,28 +346,44 @@ export default function ProductDetails() {
         color: selectedColor,
       });
 
-      Alert.alert(
-        'Added to Bag!',
-        `${product.name} has been added to your shopping bag.`,
-        [
-          {
-            text: 'CONTINUE SHOPPING',
-            style: 'cancel',
-          },
-          {
-            text: 'VIEW BAG',
-            onPress: () => router.push('/cart'),
-          },
-        ]
-      );
+      // SHOW SUCCESS MESSAGE AFTER THE PRODUCT IS ADDED.
+      if (Platform.OS === 'web') {
+        window.alert(
+          `Product Added Successfully!\n\n${product.name} has been added to your shopping bag.`
+        );
+      } else {
+        Alert.alert(
+          'Product Added Successfully!',
+          `${product.name} has been added to your shopping bag.`,
+          [
+            {
+              text: 'CONTINUE SHOPPING',
+              style: 'cancel',
+            },
+            {
+              text: 'VIEW BAG',
+              onPress: () => router.push('/cart'),
+            },
+          ]
+        );
+      }
     } catch (error: any) {
       console.log('Add To Bag Error:', error);
 
-      Alert.alert(
-        'Unable to Add Product',
+      const errorMessage =
         error?.message ||
-          'Something went wrong while adding this product to your bag. Please try again.'
-      );
+        'Something went wrong while adding this product to your bag. Please try again.';
+
+      if (Platform.OS === 'web') {
+        window.alert(
+          `Unable to Add Product\n\n${errorMessage}`
+        );
+      } else {
+        Alert.alert(
+          'Unable to Add Product',
+          errorMessage
+        );
+      }
     } finally {
       setAddingToBag(false);
     }
@@ -394,7 +437,7 @@ export default function ProductDetails() {
           <Text style={styles.backText}>Try Again</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity onPress={() => router.back()}>
+        <TouchableOpacity onPress={goBackSafely}>
           <Text style={styles.backText}>Go Back</Text>
         </TouchableOpacity>
       </View>
@@ -416,7 +459,7 @@ export default function ProductDetails() {
       >
         <TouchableOpacity
           style={styles.backButton}
-          onPress={() => router.back()}
+          onPress={goBackSafely}
         >
           <Text style={styles.backText}>← Back</Text>
         </TouchableOpacity>

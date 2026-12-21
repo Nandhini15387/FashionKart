@@ -19,8 +19,7 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  View,
-  useWindowDimensions,
+  View
 } from 'react-native';
 
 import { useCart } from '@/context/CartContext';
@@ -71,15 +70,17 @@ type Product = {
 
 export default function HomeScreen() {
   const router = useRouter();
-  const { width: screenWidth } = useWindowDimensions();
+  const [gridWidth, setGridWidth] = useState(0);
 
-  const isDesktop = Platform.OS === 'web' && screenWidth >= 1100;
-  const isTablet = screenWidth >= 700 && !isDesktop;
+  const isDesktop = Platform.OS === 'web' && gridWidth >= 1100;
+  const isTablet = gridWidth >= 700 && !isDesktop;
 
   const columns = isDesktop ? 4 : isTablet ? 3 : 2;
 
   const cardWidth =
-    (screenWidth - 28 - (columns - 1) * 12) / columns;
+    gridWidth > 0
+      ? (gridWidth - 28 - (columns - 1) * 12) / columns
+      : 0;
 
   const { theme } = useAppTheme();
   const colors = theme.colors;
@@ -1082,7 +1083,18 @@ export default function HomeScreen() {
             </TouchableOpacity>
           </View>
         ) : sortedProducts.length > 0 ? (
-          <View style={styles.productGrid}>
+          <View
+            style={styles.productGrid}
+            onLayout={(event) => {
+              const width = event.nativeEvent.layout.width;
+
+              setGridWidth((previousWidth) =>
+                Math.abs(previousWidth - width) > 1
+                  ? width
+                  : previousWidth
+              );
+           }}
+          >
             {sortedProducts.map((product) => {
               const discount =
                 product.oldPriceValue > 0
@@ -1655,6 +1667,8 @@ function createStyles(colors: any) {
     },
 
     productGrid: {
+      width: '100%',
+      alignSelf: 'stretch',
       flexDirection: 'row',
       flexWrap: 'wrap',
       justifyContent: 'flex-start',
